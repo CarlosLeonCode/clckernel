@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `check_ui_reuse` checks only React UI: each changed file is judged by its nearest `package.json` (as of the
+  snapshot), and a file of a package that depends on neither `react` nor `next` (a library that builds an HTML
+  string, a backend part of a monorepo) is no longer flagged for raw `<button>`/`<input>`/`<select>`. A file with
+  no `package.json` above it is checked as before; when no changed file is in a React package the guard is skipped
+  and says so.
+
+## [2.3.0] - 2026-11-06
+
 ### Added
 
 - `update` reports what is new since the project's version: the registry's `kernelVersion` (now returned by
@@ -36,14 +46,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `check_journal` installed, create the change's entry after the audit and commit it with the change.
 - The catalog `since` of an entry may be the next minor of the package version, so a guard is declared before
   its release.
-
-### Fixed
-
-- `check_ui_reuse` checks only React UI: each changed file is judged by its nearest `package.json` (as of the
-  snapshot), and a file of a package that depends on neither `react` nor `next` (a library that builds an HTML
-  string, a backend part of a monorepo) is no longer flagged for raw `<button>`/`<input>`/`<select>`. A file with
-  no `package.json` above it is checked as before; when no changed file is in a React package the guard is skipped
-  and says so.
 
 ## [2.2.1] - 2026-11-05
 
@@ -468,7 +470,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Previous release.
 
-[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.0.4...v2.1.0
