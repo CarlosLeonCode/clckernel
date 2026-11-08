@@ -5,12 +5,16 @@
  * The UI primitives themselves (`ui_reuse.primitives` in .clckernel.yaml,
  * default any file under components/ui/) are exempt from the raw-element
  * rules: they are where the raw <button>/<input>/<select> belong.
+ * Each changed file belongs to the package of its nearest package.json: a
+ * file of a package that depends on neither react nor next (a library that
+ * builds an HTML string, a backend part) is not React UI and is not checked;
+ * a file with no package.json above it is checked.
  * Self-contained: uses only Node.js built-ins.
  *
  * @param {string} targetDir - Directory to scan (defaults to cwd)
  * @returns {{ exitCode: number, skipped: boolean, name: string, data: object }}
  */
-const { changedFiles, readFile, projectConfig, globMatcher } = require('./_changes');
+const { changedFiles, readFile, projectConfig, globMatcher, nearestPackageDeps } = require('./_changes');
 
 /** ui_reuse.primitives default (GUARD_SECTIONS in _config.js), for an older _config.js without it. */
 const DEFAULT_PRIMITIVES = ['**/components/ui/**'];
@@ -31,6 +35,19 @@ const check = async function checkUiReuse(targetDir) {
   const isTestFile = f =>
     /(^|\/)(test|tests|__tests__)\//.test(f) || /\.(test|spec)\.[jt]sx?$/.test(f);
   files = (files || []).map(f => f.trim()).filter(f => !f.startsWith('tools/') && !isTestFile(f));
+
+  // Only React UI: the nearest package.json (as of the same snapshot) must
+  // depend on react or next; null (no package.json at all) keeps the file.
+  const pkgCache = new Map();
+  const isReact = f => {
+    const deps = nearestPackageDeps(dir, f, mode, pkgCache);
+    return deps === null || Boolean(deps.react || deps.next);
+  };
+  const candidates = files.length;
+  files = files.filter(isReact);
+  if (files.length === 0 && candidates > 0) {
+    return { exitCode: 0, skipped: true, name: 'check_ui_reuse', data: { violations: {}, message: 'No changed files in a React package — skipping' } };
+  }
 
   if (files.length === 0) {
     return { exitCode: 0, skipped: false, name: 'check_ui_reuse', data: { violations: {}, message: 'No files changed' } };

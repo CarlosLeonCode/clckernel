@@ -37,6 +37,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The catalog `since` of an entry may be the next minor of the package version, so a guard is declared before
   its release.
 
+### Fixed
+
+- `check_ui_reuse` checks only React UI: each changed file is judged by its nearest `package.json` (as of the
+  snapshot), and a file of a package that depends on neither `react` nor `next` (a library that builds an HTML
+  string, a backend part of a monorepo) is no longer flagged for raw `<button>`/`<input>`/`<select>`. A file with
+  no `package.json` above it is checked as before; when no changed file is in a React package the guard is skipped
+  and says so.
+
 ## [2.2.1] - 2026-11-05
 
 ### Fixed
