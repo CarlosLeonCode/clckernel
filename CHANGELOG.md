@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   string, a backend part of a monorepo) is no longer flagged for raw `<button>`/`<input>`/`<select>`. A file with
   no `package.json` above it is checked as before; when no changed file is in a React package the guard is skipped
   and says so.
+- The Next.js pre-commit hook runs `tsc --noEmit` only when `tsconfig.json` exists. A JavaScript project with
+  `tsc` in `node_modules` but no `tsconfig.json` had every commit blocked after all guards passed: `tsc` without
+  a project prints its help and exits 1. Without the file the hook now prints `tsc not available, skipped`, as it
+  does for a missing binary. Next.js parts of a monorepo check their own `tsconfig.json` before using their own
+  or the hoisted `tsc`. External tools take a new `requires` list of files, checked where the tool runs.
 
 ## [2.3.0] - 2026-11-06
 

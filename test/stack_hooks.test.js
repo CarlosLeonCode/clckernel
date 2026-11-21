@@ -63,7 +63,8 @@ const EXTERNAL_TOOLS = {
     ['vitest', '[ -x node_modules/.bin/vitest ]', 'npx vitest run --passWithNoTests'],
   ],
   'nextjs.js': [
-    ['tsc', '[ -x node_modules/.bin/tsc ]', 'npx tsc --noEmit'],
+    // tsc needs a project to check: without tsconfig.json it prints help and exits 1 (sdds/tsc-requires-tsconfig).
+    ['tsc', "{ [ -f 'tsconfig.json' ] && [ -x node_modules/.bin/tsc ]; }", 'npx tsc --noEmit'],
     ['lint', '[ -x node_modules/.bin/lint-staged ]', 'npx lint-staged'],
   ],
   'fastapi.js': [
@@ -210,6 +211,61 @@ describe('stack hooks: real hook behavior with a fake tool on PATH (plan 2)', ()
       teardown(dir);
     }
   });
+});
+
+/**
+ * sdds/tsc-requires-tsconfig: a JavaScript Next.js project has tsc in
+ * node_modules but no tsconfig.json; there `tsc --noEmit` prints its help and
+ * exits 1. The hook runs tsc only when tsconfig.json exists and otherwise
+ * says it was skipped.
+ */
+describe('stack hooks: Next.js tsc runs only with a tsconfig.json', () => {
+  const NextjsAdapter = require('../src/adapters/nextjs');
+  const tscTool = () => new NextjsAdapter().getTools().find((t) => t.name === 'tsc');
+
+  /** Hook running only the real Next.js tsc line, with a fake local tsc that fails like a bare `tsc`. */
+  function tscProject(files) {
+    const dir = createTmpProject({ 'package.json': '{ "name": "web", "private": true }\n', ...files });
+    const adapter = { name: 'Next.js', projectType: 'frontend', getTools: () => [tscTool()] };
+    generateHookFromManifest(adapter, dir, adapter.getTools(), []);
+    const tsc = path.join(dir, 'node_modules', '.bin', 'tsc');
+    fs.mkdirSync(path.dirname(tsc), { recursive: true });
+    fs.writeFileSync(tsc, '#!/bin/sh\necho tsc-ran\nexit 1\n');
+    fs.chmodSync(tsc, 0o755);
+    return dir;
+  }
+
+  function run(shell, dir) {
+    const nodeBin = stubOrchestrator(dir);
+    // npx lives next to the node binary running the tests.
+    const PATH = `${nodeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`;
+    return spawnSync(shell, [hookPath(dir)], { cwd: dir, encoding: 'utf-8', env: { ...process.env, ...GIT_ENV, PATH } });
+  }
+
+  for (const shell of ['sh', 'bash']) {
+    it(`${shell}: without tsconfig.json tsc is skipped and the hook passes`, () => {
+      const dir = tscProject({});
+      try {
+        const res = run(shell, dir);
+        assert.strictEqual(res.status, 0, res.stdout + res.stderr);
+        assert.match(res.stdout, /clckernel: tsc not available, skipped/);
+        assert.doesNotMatch(res.stdout + res.stderr, /tsc-ran/);
+      } finally {
+        teardown(dir);
+      }
+    });
+
+    it(`${shell}: with tsconfig.json tsc runs and its failure fails the hook`, () => {
+      const dir = tscProject({ 'tsconfig.json': '{ "compilerOptions": { "strict": true } }\n' });
+      try {
+        const res = run(shell, dir);
+        assert.match(res.stdout, /tsc-ran/);
+        assert.notStrictEqual(res.status, 0, res.stdout + res.stderr);
+      } finally {
+        teardown(dir);
+      }
+    });
+  }
 });
 
 describe('stack hooks: a fresh project without tests or with harness files (sdds/first-commit)', () => {

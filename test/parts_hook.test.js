@@ -155,13 +155,14 @@ describe('TypeScript library parts: tsc runs inside packages/<lib>', () => {
   const PACKAGE = (pkg) => `${JSON.stringify(pkg, null, 2)}\n`;
   const TSCONFIG = '{ "compilerOptions": { "strict": true } }\n';
 
-  function libraryMonorepo() {
+  function libraryMonorepo(extra = {}) {
     const dir = createTmpProject({
       'package.json': PACKAGE({ name: 'mono', private: true, workspaces: ['apps/*', 'packages/*'] }),
       'apps/web/package.json': PACKAGE({ name: 'web', private: true, dependencies: { next: '^16.0.0' } }),
       'packages/core/package.json': PACKAGE({ name: 'core', private: true, devDependencies: { vitest: '^2.0.0' } }),
       'packages/core/tsconfig.json': TSCONFIG,
       'packages/core/src/index.ts': 'export const total = 1;\n',
+      ...extra,
     });
     // The hoisted binary (npm workspaces): prints where it ran and its args.
     const tsc = path.join(dir, 'node_modules', '.bin', 'tsc');
@@ -202,6 +203,32 @@ describe('TypeScript library parts: tsc runs inside packages/<lib>', () => {
       const res = runHook('bash', dir, null, { CLC_FAKE_FAIL_IN: 'packages/core' });
       assert.notStrictEqual(res.status, 0, res.output);
       assert.ok(res.output.includes(`fake-tsc pwd=${path.join(fs.realpathSync(dir), 'packages', 'core')}`), res.output);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  // sdds/tsc-requires-tsconfig: the Next.js part runs the hoisted tsc only with its own tsconfig.json.
+  it('a JavaScript Next.js part (no tsconfig.json) skips tsc; the library still runs it', () => {
+    const dir = libraryMonorepo();
+    try {
+      const res = runHook('bash', dir, null);
+      assert.strictEqual(res.status, 0, res.output);
+      const real = fs.realpathSync(dir);
+      assert.ok(!res.output.includes(`fake-tsc pwd=${path.join(real, 'apps', 'web')}`), res.output);
+      assert.ok(res.output.includes('clckernel: tsc (apps/web) not available, skipped'), res.output);
+      assert.ok(res.output.includes(`fake-tsc pwd=${path.join(real, 'packages', 'core')} args=--noEmit\n`), res.output);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a Next.js part with its tsconfig.json runs the hoisted tsc inside apps/web', () => {
+    const dir = libraryMonorepo({ 'apps/web/tsconfig.json': TSCONFIG });
+    try {
+      const res = runHook('bash', dir, null);
+      assert.strictEqual(res.status, 0, res.output);
+      assert.ok(res.output.includes(`fake-tsc pwd=${path.join(fs.realpathSync(dir), 'apps', 'web')} args=--noEmit\n`), res.output);
     } finally {
       teardown(dir);
     }

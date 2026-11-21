@@ -44,6 +44,10 @@
  * (Clean Architecture agent-enforced) and Agent-OS (Dual-Layer and sdds/
  * marked agent-enforced). Hooks, config and tools/ are byte-identical for
  * every stack.
+ * Regenerated for sdds/tsc-requires-tsconfig: only the Next.js hooks changed,
+ * in their tsc line, which now also needs tsconfig.json (tsc without a
+ * project prints its help and exits 1). Config, AGENTS.md and tools/ are
+ * byte-identical, and so is every other stack's hook.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');

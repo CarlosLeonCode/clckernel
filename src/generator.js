@@ -15,15 +15,29 @@ const { sha256 } = require('./io');
 /**
  * Shell condition that decides at commit time whether an external tool runs.
  * Adapters declare it as `availableIf`; a tool without one falls back to
- * `command -v <extCLI or first word of the command>`. A compound condition
- * (&&, ||, ;, |) is grouped in braces so the redirect silences all of it —
- * `{ ...; }` is valid in both POSIX sh (husky hooks) and bash.
+ * `command -v <extCLI or first word of the command>`. Files the tool
+ * `requires` (relative to where it runs) are checked first. A compound
+ * condition (&&, ||, ;, |) is grouped in braces so the redirect silences all
+ * of it — `{ ...; }` is valid in both POSIX sh (husky hooks) and bash.
  * @param {object} tool - External tool descriptor
  * @returns {string}
  */
 function availabilityCondition(tool) {
-  const cond = (tool.availableIf || `command -v ${tool.extCLI || tool.command.split(/\s+/)[0]}`).trim();
+  const base = (tool.availableIf || `command -v ${tool.extCLI || tool.command.split(/\s+/)[0]}`).trim();
+  const cond = withRequiredFiles(tool, base);
   return /&&|\|\||;|\|/.test(cond) ? `{ ${cond}; }` : cond;
+}
+
+/**
+ * `cond` preceded by a `[ -f <file> ]` test for each file the tool
+ * `requires` (e.g. tsc without a tsconfig.json prints its help and exits 1).
+ * @param {object} tool - External tool descriptor
+ * @param {string} cond - Shell condition
+ * @returns {string}
+ */
+function withRequiredFiles(tool, cond) {
+  const files = (tool.requires || []).map(f => `[ -f ${shellQuote(f)} ]`);
+  return [...files, cond].join(' && ');
 }
 
 /**
@@ -443,7 +457,7 @@ function hoistedNodeBody(tool, bin, dir, local) {
   const args = withManagedExcludes(tool, local).slice(`npx ${bin}`.length);
   const up = dir.split('/').filter(Boolean).map(() => '..').join('/');
   return [`node_modules/.bin/${bin}`, `${up}/node_modules/.bin/${bin}`]
-    .map((exe, i) => `${i === 0 ? 'if' : 'elif'} [ -x ${exe} ]; then ${exe}${args};`)
+    .map((exe, i) => `${i === 0 ? 'if' : 'elif'} ${withRequiredFiles(tool, `[ -x ${exe} ]`)}; then ${exe}${args};`)
     .join(' ');
 }
 

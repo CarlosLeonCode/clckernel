@@ -64,7 +64,7 @@ echo "Running CLC Kernel Next.js (App Router) Safeguards..."
 [ -f tools/audit.js ] || [ -f tools/audit.py ] || { echo "clckernel: no audit orchestrator in tools/" >&2; exit 1; }
 if [ -f tools/audit.js ]; then node tools/audit.js --hook; fi
 if [ -f tools/audit.py ]; then python3 tools/audit.py --hook; fi
-if [ -x node_modules/.bin/tsc ] >/dev/null 2>&1; then npx tsc --noEmit; else echo "clckernel: tsc not available, skipped"; fi
+if { [ -f 'tsconfig.json' ] && [ -x node_modules/.bin/tsc ]; } >/dev/null 2>&1; then npx tsc --noEmit; else echo "clckernel: tsc not available, skipped"; fi
 if [ -x node_modules/.bin/lint-staged ] >/dev/null 2>&1; then npx lint-staged; else echo "clckernel: lint not available, skipped"; fi`,
       },
       {
