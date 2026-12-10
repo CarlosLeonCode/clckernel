@@ -193,7 +193,8 @@ function printSuccess(targetDir, hook, config, installedGuards = []) {
  * unchanged, protected (with the .clckernel-new path), moved, removed, added
  * to .gitignore and git config; then what was left out on purpose: guards
  * available but not installed, mirrors not present, tracked paths not
- * ignored. A dry run prints the same sections as a plan. An update plan also
+ * ignored, and the Claude Code role agents while they are only available
+ * (plan.roleAgents). A dry run prints the same sections as a plan. An update plan also
  * lists the guards released since the installed version (plan.whatsNew).
  * @param {object} plan - io.plan(), plus whatsNew on update
  * @param {{ dryRun?: boolean, kernelVersion?: { installed: string|null, current: string } }} [options]
@@ -221,9 +222,15 @@ function planLines(plan, { dryRun = false, kernelVersion = null } = {}) {
   section(label('Added for newly detected technologies', 'Would add for newly detected technologies'), plan.detected || []);
   // what was left out on purpose.
   section('Available, not installed (add with --add-guards <name,...|all>)', plan.available || [], colors.cyan);
+  // Claude Code role agents: opt-in.
+  if (plan.roleAgents === 'available') {
+    section('Available, not installed (Claude Code role agents)',
+      [`clckernel-builder, clckernel-explorer: ${colors.cyan}npx clckernel update --add-agents${colors.reset}`], colors.cyan);
+  }
   // guards released since the version the project last ran (update).
   lines.push(...whatsNewLines(plan.whatsNew || [], kernelVersion));
   section('Mirrors not present (skipped)', plan.mirrorsSkipped || [], colors.cyan);
+  section('Role agents not present (skipped; --add-agents brings them back)', plan.roleAgentsSkipped || [], colors.cyan);
   section('Tracked, not ignored (git tracks them; no .gitignore entry added)', plan.trackedNotIgnored || [], colors.cyan);
   // update.exclude in .clckernel.yaml.
   section('Excluded by config (update.exclude; left as they are)', plan.excluded || [], colors.cyan);
@@ -331,6 +338,11 @@ function nextStepsLines(hook, plan, config = {}) {
     lines.push('     your linter config needs no tools/ ignore and keeps checking tools/guards/.');
   }
   lines.push(`  5. Later, preview kernel updates with ${cmd('npx clckernel update --dry-run')}.`);
+  // Claude Code role agents are opt-in.
+  if (!plan || plan.roleAgents !== 'installed') {
+    lines.push(`  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):`);
+    lines.push(`     ${cmd('npx clckernel update --add-agents')}. Other agents ignore them.`);
+  }
   return lines;
 }
 

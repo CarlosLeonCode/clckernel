@@ -2,7 +2,8 @@
 /**
  * Builds src/known-hashes.json (sdds/safe-update, decision 3): the sha256 of
  * every version the kernel ever shipped of each file it installs into a
- * project (tools/* and the clckernel_cli skill), read from the git history,
+ * project (tools/*, the clckernel_cli skill and the Claude Code role agents of
+ * templates/claude-agents/, installed as .claude/agents/*), read from the git history,
  * deleted files included, plus the current working-tree bytes.
  *
  * `clckernel update` overwrites a file without a registry hash only when its
@@ -28,7 +29,10 @@ const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'src', 'known-hashes.json');
 const SKILL = '.agents/skills/clckernel_cli/';
 const LEGACY_SKILL = '.agents/skills/clc_forge_cli/';
-const SOURCES = ['tools/', SKILL, LEGACY_SKILL];
+// Role agent templates are installed under .claude/agents/ (sdds/role-agents).
+const AGENT_TEMPLATES = 'templates/claude-agents/';
+const AGENTS_DIR = '.claude/agents/';
+const SOURCES = ['tools/', SKILL, LEGACY_SKILL, AGENT_TEMPLATES];
 
 function git(args, encoding = 'utf-8') {
   const res = spawnSync('git', args, { cwd: ROOT, encoding, maxBuffer: 256 * 1024 * 1024 });
@@ -42,6 +46,7 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 function consumerPath(repoPath) {
   if (repoPath.startsWith('tools/guards/')) return null;
   if (repoPath.startsWith(LEGACY_SKILL)) return SKILL + repoPath.slice(LEGACY_SKILL.length);
+  if (repoPath.startsWith(AGENT_TEMPLATES)) return AGENTS_DIR + repoPath.slice(AGENT_TEMPLATES.length);
   return SOURCES.some((s) => repoPath.startsWith(s)) ? repoPath : null;
 }
 

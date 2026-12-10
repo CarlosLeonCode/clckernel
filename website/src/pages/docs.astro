@@ -35,7 +35,9 @@ Next steps
      AGENTS.md mirrors written for: Claude Code (CLAUDE.md), Gemini (GEMINI.md), Cursor, Copilot, Antigravity.
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
-  5. Later, preview kernel updates with npx clckernel update --dry-run.`,
+  5. Later, preview kernel updates with npx clckernel update --dry-run.
+  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):
+     npx clckernel update --add-agents. Other agents ignore them.`,
       },
       {
         id: "doctor",
@@ -91,7 +93,7 @@ $ clckernel audit            -> npx clckernel audit [dir] [--change <name>]: eve
 $ clckernel doctor           -> npx clckernel doctor [dir]: AGENTS.md, sdds/, tools/, the hook, guard scripts load
 $ clckernel commit <message> -> Pre-flight audit, SDD scope check & Conventional Commit
 $ clckernel guard create <n> -> Scaffolds custom guard script in stack native language
-$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--json] [--add-guards <a,b|all>]
+$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--json] [--add-guards <a,b|all>] [--add-agents]
 $ clckernel journal <change> -> npx clckernel journal <change> [dir]: creates docs/Journal/<YYYY>/<timestamp>-<change>.md
                                 to fill in from the SDD (Context, Decision, Alternatives, Consequences)
 $ clckernel start            -> Agent: detects the stack, installs the harness if missing (npx clckernel . --yes);
@@ -111,6 +113,23 @@ $ npx clckernel update
 ✔ Refreshes: the kernel files you have (tools/, pre-commit hook, .agents/skills/, IDE mirrors)
 🔒 Kept: sdds/, project guards (tools/guards/), .clckernel.yaml, and kernel files you edited
    (the new version is written next to them as <file>.clckernel-new)`,
+      },
+      {
+        id: "role-agents",
+        title: "Role Agents for Claude Code (Optional)",
+        desc: "npx clckernel update --add-agents installs two Claude Code subagents in .claude/agents/: clckernel-builder (sonnet; implements an approved SDD, given its path, with TDD, touching only the files under ## Allowed files; never commits or uses --no-verify; returns DONE, BLOCKED or NEEDS_CONTEXT with the test command and its output) and clckernel-explorer (haiku; read-only search citing path:line). The registry records roleAgents: true and later updates refresh them; an edited one is kept and the new version goes to <file>.clckernel-new; one the project deleted is not recreated (--add-agents brings it back). A plain update or a fresh install never creates them. Only Claude Code uses them: the feature and fix playbooks delegate to the builder only when the running agent is Claude Code and the file exists, then the main agent runs the tests and reads the diff itself. Cursor, Gemini CLI, Codex, Copilot and other agents keep the current loop unchanged. The SDD contract sections (## Allowed files, ## Do not load), the closing report and check_scope apply to every agent. Running the implementation on a cheaper model can lower the cost; clckernel does not measure it, and quality still comes from the spec, the tests and the hook.",
+        code: `$ npx clckernel update . --add-agents
+Written:
+   • .claude/agents/clckernel-builder.md
+   • .claude/agents/clckernel-explorer.md
+
+# In the SDD (sdds/<name>/01-spec.md), read by every agent and by check_scope:
+## Allowed files
+- src/feature.js
+- test/feature.test.js
+
+## Do not load
+- vendor/`,
       }
     ]
   },

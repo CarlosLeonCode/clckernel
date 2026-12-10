@@ -23,7 +23,9 @@ Next steps
      AGENTS.md mirrors written for: Claude Code (CLAUDE.md), Gemini (GEMINI.md), Cursor, Copilot, Antigravity.
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
-  5. Later, preview kernel updates with npx clckernel update --dry-run.`;
+  5. Later, preview kernel updates with npx clckernel update --dry-run.
+  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):
+     npx clckernel update --add-agents. Other agents ignore them.`;
 
 const commands = isEs ? [
   { cmd: 'npx clckernel', where: 'Terminal', desc: 'Instalación interactiva: muestra el stack detectado y pregunta antes de escribir. Añade --dry-run para ver solo el plan.' },

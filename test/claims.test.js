@@ -213,6 +213,8 @@ describe('honest claims — shipped docs', () => {
     path.join(ROOT, 'README.es.md'),
     path.join(ROOT, 'AGENTS.md'),
     ...listMarkdown(path.join(ROOT, '.agents', 'skills', 'clckernel_cli')),
+    // sdds/role-agents: the Claude Code role agents install as kernel text too.
+    ...listMarkdown(path.join(ROOT, 'templates')),
   ];
 
   for (const doc of docs) {

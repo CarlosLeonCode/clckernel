@@ -30,18 +30,23 @@ const ADD_GUARDS_FLAG = '--add-guards';
 /** update only: print one JSON object (the plan and what is new) instead of text. */
 const JSON_FLAG = '--json';
 
+/** update only: install the Claude Code role agents (.claude/agents/clckernel-*.md). */
+const ADD_AGENTS_FLAG = '--add-agents';
+
 /**
  * Parses the arguments after `update`: at most one target dir, --dry-run,
- * --json (once) and `--add-guards <a,b|all>` (or `--add-guards=<...>`). The
- * names are checked against the stack's manifest by the updater, before any write.
+ * --json (once), --add-agents (once) and `--add-guards <a,b|all>` (or
+ * `--add-guards=<...>`). The names are checked against the stack's manifest
+ * by the updater, before any write.
  * @param {string[]} rest - Arguments without the `update` word
- * @returns {{ positionals: string[], dryRun: boolean, json: boolean, addGuards?: string[]|'all' }|null}
+ * @returns {{ positionals: string[], dryRun: boolean, json: boolean, addAgents: boolean, addGuards?: string[]|'all' }|null}
  *   null when the input is not understood
  */
 function parseUpdateArgs(rest) {
   const positionals = [];
   let dryRun = false;
   let json = false;
+  let addAgents = false;
   let addGuards;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -52,6 +57,10 @@ function parseUpdateArgs(rest) {
     } else if (arg === JSON_FLAG) {
       if (json) return null;
       json = true;
+      continue;
+    } else if (arg === ADD_AGENTS_FLAG) {
+      if (addAgents) return null;
+      addAgents = true;
       continue;
     } else if (arg === ADD_GUARDS_FLAG) {
       value = rest[i + 1];
@@ -71,7 +80,7 @@ function parseUpdateArgs(rest) {
     addGuards = names.includes('all') ? 'all' : names;
   }
   if (positionals.length > 1) return null;
-  return { positionals, dryRun, json, addGuards };
+  return { positionals, dryRun, json, addAgents, addGuards };
 }
 
 /**
@@ -106,6 +115,11 @@ WRITES TO THE TARGET PROJECT
                                 guards and mirrors you have are refreshed;
                                 none are added
   --add-guards <a,b|all>        With update: also install these guards
+  --add-agents                  With update: install the Claude Code role
+                                agents in .claude/agents/ (clckernel-builder
+                                implements an approved SDD on a cheaper model,
+                                clckernel-explorer searches read-only); later
+                                updates refresh them. Other agents ignore them
   --json                        With update: print one JSON object (the plan,
                                 the guards new since the installed version,
                                 warnings, next steps) instead of text, for
@@ -140,6 +154,7 @@ EXAMPLES
   clckernel update . --dry-run
   clckernel update . --dry-run --json
   clckernel update . --add-guards check_skills
+  clckernel update . --add-agents
   clckernel journal my-feature .
   clckernel . --yes
 `;
@@ -345,7 +360,7 @@ async function runCli() {
     }
     const { runUpdate } = require('./updater');
     const target = parsed.positionals[0];
-    await runUpdate(target ? path.resolve(target) : process.cwd(), { dryRun: parsed.dryRun, addGuards: parsed.addGuards, json: parsed.json });
+    await runUpdate(target ? path.resolve(target) : process.cwd(), { dryRun: parsed.dryRun, addGuards: parsed.addGuards, addAgents: parsed.addAgents, json: parsed.json });
     return;
   }
 

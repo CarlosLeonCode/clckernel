@@ -50,17 +50,17 @@ function loadKnownHashes() {
 /**
  * Reads the registry in either format.
  * @param {string} root - Project root
- * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string>, kernelVersion: string|null, technologies: string[]|null, extraGuards: string[], agentsSections: object }}
+ * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string>, kernelVersion: string|null, technologies: string[]|null, extraGuards: string[], agentsSections: object, roleAgents: boolean }}
  */
 function readRegistry(root) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(path.join(root, MANAGED_REGISTRY), 'utf-8'));
   } catch {
-    return { format: 'none', paths: [], hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {} };
+    return { format: 'none', paths: [], hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: false };
   }
   if (Array.isArray(data)) {
-    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {} };
+    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: false };
   }
   const files = data && Array.isArray(data.files) ? data.files : [];
   const hashes = new Map();
@@ -78,7 +78,9 @@ function readRegistry(root) {
   if (data && data.agentsSections && typeof data.agentsSections === 'object' && !Array.isArray(data.agentsSections)) {
     for (const [heading, sha] of Object.entries(data.agentsSections)) if (typeof sha === 'string') agentsSections[heading] = sha;
   }
-  return { format: 'hashed', paths: [...hashes.keys()], hashes, kernelVersion, technologies, extraGuards, agentsSections };
+  // Claude Code role agents opted in with update --add-agents; later runs refresh them.
+  const roleAgents = !!data && data.roleAgents === true;
+  return { format: 'hashed', paths: [...hashes.keys()], hashes, kernelVersion, technologies, extraGuards, agentsSections, roleAgents };
 }
 
 /**
@@ -113,11 +115,13 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
   const plan = {
     written: [], unchanged: [], protected: [], moved: [], removed: [], gitignore: [], gitConfig: [],
     // what update left out on purpose.
-    available: [], mirrorsSkipped: [], trackedNotIgnored: [],
+    available: [], mirrorsSkipped: [], roleAgentsSkipped: [], trackedNotIgnored: [],
     // guards update adds for technologies detected since the last run.
     detected: [],
     // paths the config's update.exclude keeps out.
     excluded: [],
+    // Claude Code role agents (.claude/agents/clckernel-*.md): 'installed', or 'available' with update --add-agents.
+    roleAgents: 'available',
   };
 
   const rel = (abs) => toPosix(path.relative(projectRoot, abs));
@@ -331,6 +335,16 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     note(plan.detected, entry);
   }
 
+  /** Records whether the run leaves the Claude Code role agents installed. */
+  function noteRoleAgents(installed) {
+    plan.roleAgents = installed ? 'installed' : 'available';
+  }
+
+  /** Records a role agent the project deleted, which update leaves out. */
+  function noteRoleAgentSkipped(rel) {
+    note(plan.roleAgentsSkipped, rel);
+  }
+
   /** Records a .gitignore entry left out because the project tracks that path. */
   function noteTrackedNotIgnored(entry) {
     note(plan.trackedNotIgnored, entry);
@@ -401,6 +415,8 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     noteAvailable,
     noteDetected,
     noteTrackedNotIgnored,
+    noteRoleAgents,
+    noteRoleAgentSkipped,
     remove,
     move,
     appendGitignore,

@@ -175,6 +175,8 @@ Next steps
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
   5. Later, preview kernel updates with npx clckernel update --dry-run.
+  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):
+     npx clckernel update --add-agents. Other agents ignore them.
 ```
 
 - Cuando el hook no está activo (sin repositorio git, en un subdirectorio del repositorio, o con
@@ -342,6 +344,38 @@ receipts de otros commits se ignoran, así que adoptarlo no pide nada para los c
 cambios. Los receipts son locales: sin `sdds/` (CI, un clon nuevo) el guard se salta y lo dice.
 ```bash
 npx clckernel journal add-cache .
+```
+
+<a id="role-agents"></a>
+### 🤖 Agentes por rol para Claude Code (opcional: `--add-agents`)
+En un proyecto con clckernel, el agente que planifica suele implementar y buscar también, con el mismo modelo.
+`npx clckernel update . --add-agents` instala dos subagentes de Claude Code en `.claude/agents/`:
+
+- `clckernel-builder` (`model: sonnet`; herramientas `Read, Edit, Write, Glob, Grep, Bash`, sin `Agent`):
+  implementa un SDD aprobado, recibido por ruta, con TDD, y toca solo los archivos de su `## Allowed files`.
+  Devuelve `NEEDS_CONTEXT` si el contrato es ambiguo y `BLOCKED` tras dos fallos en el mismo criterio; nunca
+  commitea, nunca usa `--no-verify` y nunca edita archivos del kernel. Cierra con un reporte: estado, el comando
+  de test y su salida, los archivos tocados y sus dudas.
+- `clckernel-explorer` (`model: haiku`; herramientas `Read, Glob, Grep`; `omitClaudeMd: true`): búsqueda de
+  solo lectura que cita `path:line` y dice "not found" con dónde buscó.
+
+El registry guarda `roleAgents: true` y los updates siguientes refrescan ambos archivos con la misma protección
+que cualquier archivo del kernel (uno editado se conserva y la versión nueva va a `*.clckernel-new`). Uno que el proyecto
+borró no se recrea, igual que un mirror borrado: `update` lo lista como salteado y `--add-agents` lo vuelve a instalar. Un update
+sin el flag o una instalación nueva nunca los crean; `update` los lista en *Available* y `--json` informa
+`plan.roleAgents` (`available` o `installed`).
+
+**Solo Claude Code los usa.** Los playbooks `feature` y `fix` delegan al builder solo si el agente que los
+ejecuta es Claude Code y existe `.claude/agents/clckernel-builder.md`; después el agente principal corre los
+tests y lee el diff él mismo, y retoma la tarea ante `BLOCKED`. Cursor, Gemini CLI, Codex, Copilot y los demás
+agentes siguen con el loop de siempre, aun en el mismo repositorio. Las secciones de contrato del SDD
+(`## Allowed files`, `## Do not load`), el reporte de cierre y `check_scope` (que, si el SDD tiene
+`## Allowed files`, lee solo esa sección) valen para todos los agentes.
+
+Implementar con un modelo más barato **puede** bajar el costo; clckernel no lo mide. La calidad la sostienen el
+spec, los tests y el hook de pre-commit, no el modelo.
+```bash
+npx clckernel update . --add-agents
 ```
 
 ---

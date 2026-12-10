@@ -22,7 +22,14 @@ Use this playbook when the user wants to update an existing project to the lates
    - recommend adopting it or not, and why. An entry with `installed: true` is already in the project: only report it.
 
    `whatsNew` is empty when the project already runs the current version or its registry has no `kernelVersion`.
-4. **STOP.** Wait for the user's approval of the plan and of each new guard to adopt.
+4. When `plan.roleAgents` is `available`, mention the Claude Code role agents once and explain what `--add-agents` changes:
+   - it writes `.claude/agents/clckernel-builder.md` (implements an approved SDD with TDD on `sonnet`, touches only the files under `## Allowed files`, never commits) and `.claude/agents/clckernel-explorer.md` (read-only search on `haiku`);
+   - it records `roleAgents: true` in `tools/.clckernel-managed.json`, so later updates refresh them; an edited one is kept and the new version goes to `<file>.clckernel-new`; one the project deleted is not recreated (listed as skipped; `--add-agents` brings it back);
+   - only Claude Code dispatches them: other agents in the repository (Cursor, Gemini CLI, Codex, Copilot, ...) keep the current loop unchanged;
+   - implementing on a cheaper model can lower the cost; clckernel does not measure it, and quality still comes from the spec, the tests and the hook.
+
+   Recommend them only when the team uses Claude Code.
+5. **STOP.** Wait for the user's approval of the plan, of each new guard to adopt and of the role agents.
 
 ### Phase 2: Run the Update
 1. Run `npx clckernel update [dir]`, with `--add-guards <a,b>` naming only the new guards the user approved in Phase 1 (e.g. `npx clckernel update . --add-guards check_sql_migrations`). It refreshes, in one pass:
@@ -31,7 +38,8 @@ Use this playbook when the user wants to update an existing project to the lates
    - the IDE mirrors that link to `AGENTS.md`;
    - the pre-commit hook, which calls `node tools/audit.js --hook` and/or `python3 tools/audit.py --hook` (every kernel and project guard, once) and then the stack's external tools when they are available.
 2. To install additional guards, add `--add-guards <a,b|all>` (e.g. `npx clckernel update . --add-guards check_skills`), only with the user's approval.
-3. Never copy or edit kernel files by hand to "refresh" them.
+3. Add `--add-agents` only when the user approved the role agents in Phase 1 (e.g. `npx clckernel update . --add-agents`).
+4. Never copy or edit kernel files by hand to "refresh" them.
 
 ### Phase 3: Verification & Reporting
 1. Run `npx clckernel audit` (or `node tools/audit.js` / `python3 tools/audit.py`) to verify harness health.

@@ -2,12 +2,19 @@
 
 Guide the developer through implementing a new feature strictly governed by the **AI Unified Process (AIUP)**.
 
+> **Role agents (Claude Code only).** `npx clckernel update --add-agents` installs two Claude Code subagents:
+> `clckernel-builder` (implements an approved SDD on a cheaper model) and `clckernel-explorer` (read-only search).
+> Only Claude Code can dispatch them; every other agent (Cursor, Gemini CLI, Codex, Copilot, ...) follows this
+> playbook exactly as before, even when the files exist. The SDD contract sections (`## Allowed files`,
+> `## Do not load`), the closing report and `check_scope` apply to every agent.
+
 ## Mandatory Execution Protocol
 
 ### Step 1: Research & Impact Analysis
 1. Inspect the codebase, existing modules, and architecture layers before writing any code.
 2. Determine affected architectural layers (Domain, Use Cases, Infrastructure, Presentation).
 3. If `docs/Journal/` has entries (`docs/Journal/<YYYY>/<timestamp>-<change>.md`), list the folder of the current year (and the previous one when useful) and read the entries that touch the area: they record why earlier changes were made.
+4. If you are Claude Code and `.claude/agents/clckernel-explorer.md` exists, delegate searches that need many files to the `clckernel-explorer` subagent and work from its `path:line` handoff; any other agent searches itself, as before.
 
 ### Step 2: Local SDD Specification
 1. Create a local specification file at \`sdds/{name}/spec.md\` (or \`sdds/{name}/01-spec.md\`).
@@ -16,6 +23,8 @@ Guide the developer through implementing a new feature strictly governed by the 
    - API / Domain contracts and interfaces.
    - Affected files and strict layer boundaries.
    - Planned test scenarios (unit, integration, edge cases).
+   - `## Allowed files`: one bullet per exact path the change may create or edit (no globs). When this section exists, `check_scope` reads only it.
+   - `## Do not load`: paths or areas the implementation does not need to read.
 
 ### Step 3: Human-in-the-Loop (HIT) Review Gate
 1. Present the proposed SDD spec, contracts, and test scenarios directly to the user in chat.
@@ -29,9 +38,13 @@ Guide the developer through implementing a new feature strictly governed by the 
 3. Confirm that the failure message proves the feature is missing or non-functional.
 
 ### Step 5: Clean Implementation (Green Phase)
-1. Implement the minimal clean code necessary to make the failing test pass.
-2. Maintain strict Clean Architecture boundaries (Domain -> Use Case -> Infrastructure).
-3. Re-run tests to confirm 100% green pass.
+1. If you are Claude Code and `.claude/agents/clckernel-builder.md` exists, delegate the implementation to the `clckernel-builder` subagent: pass it the path of the approved SDD (e.g. `sdds/<name>/01-spec.md`), not the conversation. Then verify it yourself: run the tests and read the diff against `## Allowed files`. Any other agent implements the approved SDD itself, as before (items 2-4).
+   - BLOCKED, or two failures on the same criterion: take the task over yourself.
+   - NEEDS_CONTEXT: answer from the SDD or ask the user, update the SDD, then delegate again.
+2. Implement the minimal clean code necessary to make the failing test pass, touching only the files under `## Allowed files`.
+3. Maintain strict Clean Architecture boundaries (Domain -> Use Case -> Infrastructure).
+4. Re-run tests to confirm 100% green pass.
+5. Close with the closing report, whoever implemented (the builder or you): status (DONE / BLOCKED / NEEDS_CONTEXT), the test command run and its output, the files touched, open doubts. A claim without output does not count.
 
 ### Step 6: Mandatory Audit Gate
 1. Execute \`node tools/audit.js --change <name>\` or \`python tools/audit.py --change <name>\` (writes the report and receipt to \`sdds/<name>/\`).

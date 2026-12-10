@@ -7,6 +7,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Role agents for Claude Code, opt-in with `update --add-agents`: `.claude/agents/clckernel-builder.md`
+  (`model: sonnet`, no `Agent` tool; implements an approved SDD, given its path, with TDD, touching only the
+  files under `## Allowed files`; returns `DONE`, `BLOCKED` or `NEEDS_CONTEXT` with the test command and its
+  output; never commits or uses `--no-verify`) and `.claude/agents/clckernel-explorer.md` (`model: haiku`,
+  read-only, `omitClaudeMd: true`, cites `path:line`). The registry records `roleAgents: true` and later updates
+  refresh them under the usual protection (an edited one is kept, the new version goes to `*.clckernel-new`);
+  one the project deleted is not recreated, as with a deleted mirror (the plan lists it under *Role agents not
+  present*, `plan.roleAgentsSkipped` in `--json`, and `--add-agents` brings it back); with both deleted the
+  project has opted out.
+  A plain update or a fresh install never creates them: the plan lists them under *Available*, `--json` reports
+  `plan.roleAgents` (`available` or `installed`) and the install Next steps offer them. The templates ship in
+  `templates/claude-agents/` and are covered by `src/known-hashes.json`.
+- The `feature` and `fix` playbooks: the SDD gains `## Allowed files` (one bullet per exact path) and
+  `## Do not load`. When the running agent is Claude Code and the builder exists, Green delegates the
+  implementation with the SDD path, then the main agent runs the tests and reads the diff itself, and takes the
+  task over on `BLOCKED` or two failures on one criterion; the explorer takes wide searches in Research. Every
+  other agent keeps the current loop. The closing report (status, test command and output, files touched, doubts)
+  applies to every agent. `update.md` explains `--add-agents` and stops for approval. Running the implementation
+  on a cheaper model can lower the cost; clckernel does not measure it.
+
+### Changed
+
+- `check_scope` (optional guard): when the active SDD has an `## Allowed files` section, only the paths listed
+  there declare scope; a path cited elsewhere (evidence, another file of the SDD) is reported as unrelated, and
+  the same-directory warning stays. An SDD without the section is read as before.
+
 ### Fixed
 
 - `check_ui_reuse` checks only React UI: each changed file is judged by its nearest `package.json` (as of the

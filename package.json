@@ -8,6 +8,7 @@
     "src",
     "tools",
     ".agents/skills/clckernel_cli",
+    "templates",
     "README.md",
     "README.es.md",
     "LICENSE",

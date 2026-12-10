@@ -50,10 +50,34 @@ def _declared_in_line(line: str) -> list[str]:
     return found
 
 
+# The SDD's contract section: when any markdown file of the SDD has it, only
+# the paths listed there declare scope. It ends at the next level 1-2 heading.
+_ALLOWED_HEADING = re.compile(r"^##\s+Allowed files\s*$", re.IGNORECASE)
+_SECTION_END = re.compile(r"^#{1,2}\s")
+
+
+def _allowed_section_lines(content: str) -> list[str] | None:
+    """Lines of the `## Allowed files` section, or None without one."""
+    lines = None
+    inside = False
+    for line in content.splitlines():
+        if _ALLOWED_HEADING.match(line):
+            lines = [] if lines is None else lines
+            inside = True
+            continue
+        if inside:
+            if _SECTION_END.match(line):
+                inside = False
+                continue
+            lines.append(line)
+    return lines
+
+
 def _find_sdd_declared_files(target_dir: str) -> list[str] | None:
     """
-    Find declared affected files from the active SDD directory.
-    Looks for 00-state.md, 01-proposal.md, or any .md with 'affected' or 'files'.
+    Find declared affected files from the active SDD directory: every path in
+    a bullet or table cell of its markdown files, or, when any of them has an
+    `## Allowed files` section, only the paths listed in that section.
     Returns None if no SDD context found.
     """
     root = pathlib.Path(target_dir)
@@ -74,7 +98,8 @@ def _find_sdd_declared_files(target_dir: str) -> list[str] | None:
 
     # Try to extract file list from SDD markdown files
     declared: list[str] = []
-    for md_file in sdd_dir.glob("*.md"):
+    allowed: list[str] | None = None
+    for md_file in sorted(sdd_dir.glob("*.md")):
         try:
             content = md_file.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -84,6 +109,15 @@ def _find_sdd_declared_files(target_dir: str) -> list[str] | None:
         # Pattern: `- path/to/file` or `| path/to/file |`
         for line in content.splitlines():
             declared.extend(_declared_in_line(line))
+
+        section = _allowed_section_lines(content)
+        if section is not None:
+            allowed = allowed or []
+            for line in section:
+                allowed.extend(_declared_in_line(line))
+
+    if allowed is not None:
+        declared = allowed
 
     # Deduplicate while preserving order
     seen: set[str] = set()
