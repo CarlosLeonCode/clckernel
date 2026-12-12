@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-12
+
 ### Added
 
 - Role agents, opt-in per tool with `update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>` (also
@@ -528,7 +530,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Previous release.
 
-[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.1.0...v2.2.0
