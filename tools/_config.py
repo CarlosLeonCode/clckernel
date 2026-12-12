@@ -29,7 +29,7 @@ CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-fo
 
 KEYS = [
     "rules", "exclude_paths", "mirrors", "hitl", "update", "tdd", "severities", "guard_exclude",
-    "sql_migrations", "query_efficiency", "mcp_contracts", "ui_reuse", "journal", "agents",
+    "sql_migrations", "query_efficiency", "mcp_contracts", "ui_reuse", "journal", "risk", "agents",
 ]
 LEVELS = ["error", "warning"]
 # Levels of one rule of a guard (its section's `severities`): 'off' disables the rule.
@@ -107,6 +107,7 @@ def default_config() -> dict:
             for key, spec in GUARD_SECTIONS.items()
         },
         "journal": dict(JOURNAL_DEFAULTS),
+        "risk": {"paths": None, "ignore": [], "specs": None},
         "agents": {"models": {}},
     }
 
@@ -345,6 +346,10 @@ def validate_config(raw: Any, file: str = CONFIG_NAMES[0]) -> tuple:
     for key in GUARD_SECTIONS:
         _validate_guard_section(raw, key, file, config)
     _validate_journal(raw, file, config)
+    risk = _section(raw, "risk", ["paths", "ignore", "specs"], file)
+    for sub in ("paths", "ignore", "specs"):
+        if risk.get(sub) is not None:
+            config["risk"][sub] = _string_list(risk[sub], f"risk.{sub}", file)
     _validate_agents(raw, file, config)
 
     return config, warnings

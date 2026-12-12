@@ -166,7 +166,10 @@ agents:
 13. check_placeholders  -> Forgotten draft placeholders outside templates/
 14. check_data_files    -> Every changed .json file parses (any folder)
 15. check_journal       -> Optional (--add-guards check_journal): an SDD change audited on HEAD needs its
-                           docs/Journal/<YYYY>/ entry in the commit; skipped without sdds/ (CI)`,
+                           docs/Journal/<YYYY>/ entry in the commit; skipped without sdds/ (CI)
+16. check_risk_spec     -> Optional (--add-guards check_risk_spec): a staged high-risk file (CI, migrations,
+                           auth/payment paths, .env, the harness) must be named by a local spec in sdds/;
+                           path-based, commit time only; checks the spec names the file, not its quality`,
       },
       {
         id: "ast-examples",
@@ -190,7 +193,7 @@ agents:
       {
         id: "config-yaml",
         title: "Configuration (.clckernel.yaml)",
-        desc: "Optional. Keys: rules, exclude_paths, mirrors, hitl, update, tdd, severities, guard_exclude, journal (see the README Configuration table). To keep paths out of one guard only, prefer guard_exclude over exclude_paths, which hides them from every guard. Guards are chosen by the stack, not by this file; add more with clckernel update --add-guards.",
+        desc: "Optional. Keys: rules, exclude_paths, mirrors, hitl, update, tdd, severities, guard_exclude, journal, risk (see the README Configuration table). To keep paths out of one guard only, prefer guard_exclude over exclude_paths, which hides them from every guard. Guards are chosen by the stack, not by this file; add more with clckernel update --add-guards.",
         code: `# .clckernel.yaml (optional; every key below is optional)
 rules:
   - name: no-console-log

@@ -346,6 +346,34 @@ cambios. Los receipts son locales: sin `sdds/` (CI, un clon nuevo) el guard se s
 npx clckernel journal add-cache .
 ```
 
+<a id="risk-spec"></a>
+### 🧯 Los cambios de alto riesgo necesitan un spec (opcional: `check_risk_spec`)
+El Loop pide un spec en `sdds/` en cada tarea; `check_risk_spec` lo verifica en código para los cambios donde más
+importa. No se instala por defecto: se agrega con `npx clckernel update . --add-guards check_risk_spec`. En cada
+commit clasifica los archivos staged por su ruta:
+
+| Grupo de reglas | Rutas por defecto |
+|---|---|
+| CI | `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `Jenkinsfile`, `azure-pipelines.yml`, `bitbucket-pipelines.yml` |
+| migration | `**/migrations/**`, `**/alembic/versions/**`, `db/migrate/**`, `database/migrations/**`, `prisma/migrations/**` |
+| auth/payment | un nombre de carpeta o la raíz del nombre de archivo (lo que va antes del primer punto, sin distinguir mayúsculas) igual a `auth`, `authentication`, `oauth`, `login`, `session`, `sessions`, `password`, `passwords`, `payment`, `payments`, `billing` o `checkout`: `src/auth/token.js` y `src/session.ts` coinciden, `src/authority.js` no |
+| secrets file | `.env`, `.env.*` |
+| harness | la configuración del proyecto (`.clckernel.yaml` o un nombre anterior soportado), `.githooks/**`, `tools/guards/**` (también cuentan los archivos del kernel) |
+
+Cada archivo de alto riesgo debe estar nombrado en un archivo de spec (`sdds/*/01-spec.md` o `sdds/*/spec.md`,
+leídos del working tree): su ruta relativa al proyecto, o un prefijo de carpeta que termine en `/` y sea de alto riesgo por sí mismo (`db/migrate/`
+cubre `db/migrate/001_init.rb`; `src/` no cubre `src/auth/token.js`), escrito como ruta completa. Un spec cuenta solo si se modificó en el último commit o después, así que un spec
+viejo no cubre cambios posteriores (el mensaje lo nombra para que se actualice). Si no, el commit se bloquea y cada archivo se reporta
+con su grupo de reglas y el spec a crear; nunca se imprime el contenido de los archivos. Un cambio sin archivos de
+alto riesgo se salta. `risk.paths` reemplaza la clasificación, `risk.ignore` exime rutas y `risk.specs` cambia
+dónde se buscan los specs (ver [Configuración](#configuracion)).
+
+Lo que no hace: verifica que exista un spec que nombre el archivo, no que el spec sea bueno ni que una persona lo
+haya aprobado (un agente puede escribir un spec vacío; ese spec queda visible en `sdds/` para revisarlo). La
+vigencia se lee de la fecha de modificación de los archivos, que cambia al tocarlos. La clasificación se basa en rutas, así que el código de alto riesgo fuera de las rutas listadas no se detecta;
+`risk.paths` agrega las del proyecto. Solo corre al hacer commit: después del commit (CI, `audit` sobre el último
+commit) se salta y lo dice, porque los specs son locales.
+
 <a id="role-agents"></a>
 ### 🤖 Agentes por rol (opcional: `--add-agents <tools|all>`)
 En un proyecto con clckernel, el agente que planifica suele implementar y buscar también. `npx clckernel update .
@@ -436,6 +464,9 @@ con `Invalid .clckernel.yaml: key "<key>" — <motivo>` (no se escribe nada, el 
 | `ui_reuse.primitives` | Globs de los primitivos de UI, exentos de las reglas de `<button>` / `<input>` / `<select>` crudos | `**/components/ui/**` | `check_ui_reuse` |
 | `journal.dir` | Carpeta de las entradas del journal (`<dir>/<YYYY>/<YYYYMMDDTHHMMZ>-<cambio>.md`), dentro del proyecto | `docs/Journal` | `check_journal`, `clckernel journal` |
 | `journal.max_lines` | Máximo de líneas de una entrada del journal (un entero positivo) | `80` | `check_journal` |
+| `risk.paths` | Globs de los archivos de alto riesgo; reemplazan la clasificación incorporada (regla `risk.paths`) | rutas de CI, migraciones, auth/pagos, archivos de secretos y harness (ver [Cambios de alto riesgo](#risk-spec)) | `check_risk_spec` |
+| `risk.ignore` | Globs que nunca se clasifican como alto riesgo | ninguno | `check_risk_spec` |
+| `risk.specs` | Globs de los archivos de spec, leídos del working tree; reemplazan los valores por defecto | `sdds/*/01-spec.md`, `sdds/*/spec.md` | `check_risk_spec` |
 | `agents.models` | `{ <tool>: { builder, explorer } }`: el modelo que `update` escribe en los archivos de agentes por rol de esa herramienta (`codex`, `copilot`, `cursor`, `gemini`, `opencode`; Claude Code mantiene `sonnet` / `haiku`). Los ids no se validan | ninguno: el archivo no fija modelo y el subagente usa el del agente principal | update (`--add-agents`) |
 
 ```yaml

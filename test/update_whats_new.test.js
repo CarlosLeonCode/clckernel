@@ -26,7 +26,8 @@ const CLI = path.join(ROOT, 'bin', 'cli.js');
 const REGISTRY = 'tools/.clckernel-managed.json';
 const NEW_IN_2_2_0 = ['check_sql_migrations', 'check_query_efficiency', 'check_mcp_contracts'];
 // sdds/decision-log: check_journal arrives in the next minor.
-const NEW_SINCE_2_1_0 = [...NEW_IN_2_2_0, 'check_journal'];
+// sdds/risk-spec-gate: check_risk_spec arrives in 2.4.0.
+const NEW_SINCE_2_1_0 = [...NEW_IN_2_2_0, 'check_journal', 'check_risk_spec'];
 /** The newest `since` in the catalog: a project on it has nothing new. */
 const LATEST_SINCE = SAFEGUARD_CATALOG.filter((e) => e.since).map((e) => e.since).sort(compareVersions).pop();
 /** The next minor of a version (2.3.0 for 2.2.1): the highest `since` a catalog entry may declare before its release. */

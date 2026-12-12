@@ -169,6 +169,12 @@ const SAFEGUARD_CATALOG = [
     phase: 'audit', file: 'check_journal.js', manifest: false, planned: false, lens: 'correctness',
     since: '2.3.0', adopt: 'Blocks a commit when an SDD change audited on the current HEAD (sdds/<change>/audit-receipt*.json) has no journal entry in docs/Journal/<year>/ (journal.dir), and when a staged entry has an invalid name, sections or length; best adopted between changes; skipped where sdds/ is absent (CI, a fresh clone), since the receipts are local.' },
 
+  { name: 'check_risk_spec', labels: ['check_risk_spec', 'check_risk_spec.js'],
+    checks: 'High-risk staged files (CI, migrations, auth and payment paths, .env files, the harness) are named by a local spec in sdds/ (risk.paths, risk.ignore, risk.specs)', verify: ['verify_risk_spec'],
+    applies_when: 'always', severity: 'error', gate_mode: 'hard', config_keys: ['risk', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_risk_spec.js', manifest: false, planned: false, lens: 'security',
+    since: '2.4.0', adopt: 'Blocks a commit when a staged high-risk file (path-based: CI, migrations, auth and payment paths, .env files, the harness; risk.paths replaces the list) is not named by a spec in sdds/*/01-spec.md or sdds/*/spec.md (risk.specs); it checks that a spec names the file, not its quality or a human approval; skipped after the commit (CI), since the specs are local.' },
+
   { name: 'ruff', labels: ['ruff'],
     checks: 'Python linter (external CLI)', verify: ['verify_python_lint'],
     applies_when: 'backend', severity: 'warning', gate_mode: 'advisory', config_keys: [],

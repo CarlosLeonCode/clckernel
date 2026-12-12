@@ -72,6 +72,8 @@ const DEFAULTS = {
   ui_reuse: { primitives: ['**/components/ui/**'], severities: {} },
   // sdds/decision-log: check_journal's folder and entry length.
   journal: { dir: 'docs/Journal', max_lines: 80 },
+  // sdds/risk-spec-gate: check_risk_spec's built-in classification and spec files.
+  risk: { paths: null, ignore: [], specs: null },
   // sdds/role-agents-multi: no model per tool unless the project sets agents.models.
   agents: { models: {} },
 };
@@ -612,6 +614,7 @@ describe('item 9: the README config tables list every key', () => {
     'query_efficiency.call_patterns', 'query_efficiency.severities',
     'mcp_contracts.contracts_modules', 'mcp_contracts.forbid_data_clients', 'mcp_contracts.severities', 'ui_reuse.primitives',
     'journal.dir', 'journal.max_lines',
+    'risk.paths', 'risk.ignore', 'risk.specs',
   ];
   for (const file of ['README.md', 'README.es.md']) {
     it(file, () => {

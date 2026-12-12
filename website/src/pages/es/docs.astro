@@ -166,7 +166,11 @@ agents:
 13. check_placeholders  -> Placeholders de borrador olvidados fuera de templates/
 14. check_data_files    -> Todo archivo .json modificado parsea (en cualquier carpeta)
 15. check_journal       -> Opcional (--add-guards check_journal): un cambio SDD auditado en HEAD necesita su
-                           entrada en docs/Journal/<YYYY>/ en el commit; se salta sin sdds/ (CI)`,
+                           entrada en docs/Journal/<YYYY>/ en el commit; se salta sin sdds/ (CI)
+16. check_risk_spec     -> Opcional (--add-guards check_risk_spec): un archivo staged de alto riesgo (CI,
+                           migraciones, rutas de auth/pagos, .env, el harness) debe estar nombrado en un spec
+                           local de sdds/; por rutas, solo al hacer commit; verifica que el spec nombre el
+                           archivo, no su calidad`,
       },
       {
         id: "ast-examples",
@@ -190,7 +194,7 @@ agents:
       {
         id: "config-yaml",
         title: "Configuración (.clckernel.yaml)",
-        desc: "Opcional. Claves: rules, exclude_paths, mirrors, hitl, update, tdd, severities, guard_exclude, journal (ver la tabla Configuración del README). Para dejar rutas fuera de un solo guard, prefiera guard_exclude a exclude_paths, que las oculta a todos los guards. Los guards los elige el stack, no este archivo; se agregan más con clckernel update --add-guards.",
+        desc: "Opcional. Claves: rules, exclude_paths, mirrors, hitl, update, tdd, severities, guard_exclude, journal, risk (ver la tabla Configuración del README). Para dejar rutas fuera de un solo guard, prefiera guard_exclude a exclude_paths, que las oculta a todos los guards. Los guards los elige el stack, no este archivo; se agregan más con clckernel update --add-guards.",
         code: `# .clckernel.yaml (optional; every key below is optional)
 rules:
   - name: no-console-log

@@ -37,6 +37,10 @@
  *   journal           check_journal and `clckernel journal`: dir (the folder of the
  *                     entries, inside the project; default docs/Journal) and
  *                     max_lines (the most lines an entry may have; default 80)
+ *   risk              check_risk_spec: paths (globs of the high-risk files, null =
+ *                     the built-in classification), ignore (globs never high risk)
+ *                     and specs (globs of the spec files, null = sdds/*\/01-spec.md
+ *                     and sdds/*\/spec.md)
  *   agents.models     { <tool>: { builder: <id>, explorer: <id> } }: the model
  *                     `clckernel update` writes into that tool's role agent file
  *                     (codex, copilot, cursor, gemini, opencode; none = the
@@ -53,7 +57,7 @@ const { parseYaml, globToRegex } = require('./yaml.js');
 // Lookup order: the canonical name first, then older names kept for compatibility.
 const CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-forge.yml'];
 
-const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities', 'guard_exclude', 'sql_migrations', 'query_efficiency', 'mcp_contracts', 'ui_reuse', 'journal', 'agents'];
+const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities', 'guard_exclude', 'sql_migrations', 'query_efficiency', 'mcp_contracts', 'ui_reuse', 'journal', 'risk', 'agents'];
 const LEVELS = ['error', 'warning'];
 /** Levels of one rule of a guard (its section's `severities`): 'off' disables the rule. */
 const RULE_LEVELS = ['error', 'warning', 'off'];
@@ -144,6 +148,7 @@ function defaultConfig() {
       { ...JSON.parse(JSON.stringify(defaults)), severities: { ...rules } },
     ])),
     journal: { ...JOURNAL_DEFAULTS },
+    risk: { paths: null, ignore: [], specs: null },
     agents: { models: {} },
   };
 }
@@ -368,6 +373,10 @@ function validateConfig(raw, file = CONFIG_NAMES[0]) {
   config.guard_exclude = validateGuardExclude(raw.guard_exclude, file);
   for (const key of Object.keys(GUARD_SECTIONS)) validateGuardSection(raw, key, file, config);
   validateJournal(raw, file, config);
+  const risk = section(raw, 'risk', ['paths', 'ignore', 'specs'], file);
+  for (const sub of ['paths', 'ignore', 'specs']) {
+    if (risk[sub] !== undefined && risk[sub] !== null) config.risk[sub] = stringList(risk[sub], `risk.${sub}`, file);
+  }
   validateAgents(raw, file, config);
 
   return { config, warnings };

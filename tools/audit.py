@@ -87,6 +87,7 @@ LENS_MAP = {
     "redis_guard": "security",
     "celery_guard": "security",
     "postgres_guard": "security",
+    "check_risk_spec": "security",
     # Architecture
     "check_architecture": "architecture",
     "check_custom": "architecture",

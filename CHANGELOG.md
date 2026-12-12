@@ -41,6 +41,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   wide searches in Research. Otherwise the agent implements the SDD itself. The closing report (status, test
   command and output, files touched, doubts) applies to every agent. `update.md` explains `--add-agents`, what each
   tool's file enforces and the models, and stops for approval. clckernel does not measure cost.
+- `check_risk_spec`, an optional guard (`update --add-guards check_risk_spec`, any stack, JS only, `security`
+  lens, catalog `since: 2.4.0`): on a staged commit, every high-risk file must be named by a local spec
+  (`sdds/*/01-spec.md` or `sdds/*/spec.md`, read from the working tree), by its path or a folder prefix ending in
+  `/` that is high risk itself (`src/` does not cover `src/auth/`), as a whole path; only specs changed at or after the last commit count, so an old spec
+  does not cover later changes. Classification is path-based: CI files, migrations, a directory name or file stem equal to
+  an auth or payment word (`auth`, `session`, `billing`, ...; `src/authority.js` is not classified), `.env` /
+  `.env.*`, and the harness (project config, `.githooks/**`, `tools/guards/**`, kernel-owned files included).
+  Each uncovered file is reported with its rule group and the spec to create, never with its contents; a change
+  with no high-risk file is skipped. New config key `risk` (`paths` replaces the classification, `ignore`,
+  `specs`), validated by `tools/_config.js` and `tools/_config.py`. Limits: it checks that a spec names the file,
+  not the spec's quality or a human approval; freshness is read from file times; it misses high-risk code outside the listed paths; it runs at
+  commit time only (skipped in last-commit mode and CI, since the specs are local).
 
 ### Changed
 

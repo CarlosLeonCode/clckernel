@@ -343,6 +343,35 @@ are local: without `sdds/` (CI, a fresh clone) the guard is skipped and says so.
 npx clckernel journal add-cache .
 ```
 
+<a id="risk-spec"></a>
+### 🧯 High-risk changes need a spec (optional: `check_risk_spec`)
+The Loop asks for a spec in `sdds/` on every task; `check_risk_spec` checks it in code for the changes where it
+matters most. It is not installed by default: add it with `npx clckernel update . --add-guards check_risk_spec`.
+On each commit it classifies the staged files by path:
+
+| Rule group | Default paths |
+|---|---|
+| CI | `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `Jenkinsfile`, `azure-pipelines.yml`, `bitbucket-pipelines.yml` |
+| migration | `**/migrations/**`, `**/alembic/versions/**`, `db/migrate/**`, `database/migrations/**`, `prisma/migrations/**` |
+| auth/payment | a directory name or file stem (the name before its first dot, any case) equal to `auth`, `authentication`, `oauth`, `login`, `session`, `sessions`, `password`, `passwords`, `payment`, `payments`, `billing` or `checkout`: `src/auth/token.js` and `src/session.ts` match, `src/authority.js` does not |
+| secrets file | `.env`, `.env.*` |
+| harness | the project config (`.clckernel.yaml` or an older supported name), `.githooks/**`, `tools/guards/**` (kernel-owned files count too) |
+
+Each high-risk file must be named by a spec file (`sdds/*/01-spec.md` or `sdds/*/spec.md`, read from the working
+tree): its path relative to the project, or a folder prefix ending in `/` that is high risk itself (`db/migrate/` covers
+`db/migrate/001_init.rb`; `src/` does not cover `src/auth/token.js`), written as a whole path. A spec counts only when it was changed at or after the last commit, so an old spec does
+not cover later changes (the message names it so it can be updated). Otherwise the commit is blocked, and each file is reported
+with its rule group and the spec to create; file contents are never printed. A change with no high-risk file is
+skipped. `risk.paths` replaces the classification, `risk.ignore` exempts paths and `risk.specs` moves the spec
+lookup (see [Configuration](#configuration)).
+
+What it does not do: it checks that a spec exists and names the file, not that the spec is good or that a human
+approved it (an agent can write a stub spec; the stub is then visible in `sdds/` for review). Freshness is read
+from file times, which touching a file changes. The classification
+is path-based, so high-risk code outside the listed paths is missed; `risk.paths` adds the project's own. It
+runs at commit time only: after the commit (CI, `audit` on the last commit) it is skipped and says so, since the
+specs are local.
+
 <a id="role-agents"></a>
 ### 🤖 Role agents (optional: `--add-agents <tools|all>`)
 In a project with clckernel the agent that plans usually also implements and searches. `npx clckernel update .
@@ -432,6 +461,9 @@ with `Invalid .clckernel.yaml: key "<key>" — <reason>` (nothing is written, th
 | `ui_reuse.primitives` | Globs of the UI primitives, exempt from the raw `<button>` / `<input>` / `<select>` rules | `**/components/ui/**` | `check_ui_reuse` |
 | `journal.dir` | Folder of the journal entries (`<dir>/<YYYY>/<YYYYMMDDTHHMMZ>-<change>.md`), inside the project | `docs/Journal` | `check_journal`, `clckernel journal` |
 | `journal.max_lines` | The most lines a journal entry may have (a positive integer) | `80` | `check_journal` |
+| `risk.paths` | Globs of the high-risk files; they replace the built-in classification (rule `risk.paths`) | CI, migration, auth/payment, secrets file and harness paths (see [High-risk changes](#risk-spec)) | `check_risk_spec` |
+| `risk.ignore` | Globs never classified as high risk | none | `check_risk_spec` |
+| `risk.specs` | Globs of the spec files, read from the working tree; they replace the defaults | `sdds/*/01-spec.md`, `sdds/*/spec.md` | `check_risk_spec` |
 | `agents.models` | `{ <tool>: { builder, explorer } }`: the model `update` writes into that tool's role agent files (`codex`, `copilot`, `cursor`, `gemini`, `opencode`; Claude Code keeps `sonnet` / `haiku`). The ids are not checked | none: the file sets no model and the subagent uses the main agent's | update (`--add-agents`) |
 
 ```yaml
