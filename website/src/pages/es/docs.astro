@@ -36,8 +36,8 @@ Next steps
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
   5. Later, preview kernel updates with npx clckernel update --dry-run.
-  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):
-     npx clckernel update --add-agents. Other agents ignore them.`,
+  6. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:
+     npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>`,
       },
       {
         id: "doctor",
@@ -93,7 +93,7 @@ $ clckernel audit            -> npx clckernel audit [dir] [--change <nombre>]: t
 $ clckernel doctor           -> npx clckernel doctor [dir]: AGENTS.md, sdds/, tools/, el hook, que los guards carguen
 $ clckernel commit <mensaje> -> Auditoría pre-flight, verificación de scope SDD y commit convencional
 $ clckernel guard create <n> -> Genera el scaffold de un guard nativo en tools/guards/
-$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--json] [--add-guards <a,b|all>] [--add-agents]
+$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--json] [--add-guards <a,b|all>] [--add-agents <tools|all>]
 $ clckernel journal <cambio> -> npx clckernel journal <cambio> [dir]: crea docs/Journal/<YYYY>/<timestamp>-<cambio>.md
                                 para completar desde el SDD (Context, Decision, Alternatives, Consequences)
 $ clckernel start            -> Agente: detecta el stack e instala el arnés si falta (npx clckernel . --yes);
@@ -116,12 +116,19 @@ $ npx clckernel update
       },
       {
         id: "role-agents",
-        title: "Agentes por Rol para Claude Code (Opcional)",
-        desc: "npx clckernel update --add-agents instala dos subagentes de Claude Code en .claude/agents/: clckernel-builder (sonnet; implementa un SDD aprobado, recibido por ruta, con TDD, y toca solo los archivos de ## Allowed files; nunca commitea ni usa --no-verify; devuelve DONE, BLOCKED o NEEDS_CONTEXT con el comando de test y su salida) y clckernel-explorer (haiku; búsqueda de solo lectura que cita path:line). El registry guarda roleAgents: true y los updates siguientes los refrescan; uno editado se conserva y la versión nueva va a <archivo>.clckernel-new; uno que el proyecto borró no se recrea (--add-agents lo vuelve a instalar). Un update sin el flag o una instalación nueva nunca los crean. Solo Claude Code los usa: los playbooks feature y fix delegan al builder solo si el agente que los ejecuta es Claude Code y el archivo existe, y después el agente principal corre los tests y lee el diff él mismo. Cursor, Gemini CLI, Codex, Copilot y los demás agentes siguen con el loop de siempre. Las secciones de contrato del SDD (## Allowed files, ## Do not load), el reporte de cierre y check_scope valen para todos los agentes. Implementar con un modelo más barato puede bajar el costo; clckernel no lo mide, y la calidad la sostienen el spec, los tests y el hook.",
-        code: `$ npx clckernel update . --add-agents
+        title: "Agentes por Rol (Opcional)",
+        desc: "npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all> instala dos subagentes por cada herramienta nombrada, en la carpeta y el formato que esa herramienta documenta: .claude/agents/ (Claude Code), .cursor/agents/ (Cursor), .gemini/agents/ (Gemini CLI), .codex/agents/ (Codex, TOML), .github/agents/ (GitHub Copilot, *.agent.md) y .opencode/agents/ (OpenCode). Todas reciben el mismo cuerpo: clckernel-builder implementa un SDD aprobado, recibido por ruta, con TDD, y toca solo los archivos de ## Allowed files; nunca commitea ni usa --no-verify; devuelve DONE, BLOCKED o NEEDS_CONTEXT con el comando de test y su salida. clckernel-explorer busca en modo de solo lectura y cita path:line. Esas reglas son instrucciones; lo que cada archivo hace cumplir a la herramienta: Claude Code, builder en sonnet sin la herramienta Agent y explorer en haiku con Read, Glob, Grep; Cursor, explorer readonly: true; Gemini CLI, explorer limitado a read_file y grep_search; Codex, explorer con la shell apagada, pero Codex no tiene sandbox de solo lectura para un subagente, así que su explorer es de solo lectura solo por instrucción; GitHub Copilot, builder con read, edit, search, execute (sin agent) y explorer con read, search; OpenCode, el explorer niega edit y shell y el builder niega subagent. Modelos: los archivos de Claude Code fijan sonnet y haiku; los demás no fijan modelo, así que el subagente usa el modelo del agente principal y no hay ahorro de modelo. Un proyecto elige uno por herramienta con agents.models en .clckernel.yaml; clckernel no valida los ids y no mide el costo. El registry guarda las herramientas en roleAgents y los updates siguientes refrescan sus archivos; uno editado se conserva y la versión nueva va a <archivo>.clckernel-new; uno que el proyecto borró no se recrea (--add-agents <tool> lo vuelve a instalar). Un update sin el flag o una instalación nueva nunca los crean. Los playbooks feature y fix traen una tabla herramienta -> archivo: si la herramienta que los ejecuta tiene su archivo clckernel-builder, delega por nombre con la ruta del SDD, después corre los tests y lee el diff ella misma; si no, implementa el SDD ella misma. La documentación de Cursor dice que también lee .claude/agents/ (con prioridad para .cursor/agents/); esto no está verificado aquí. Las secciones de contrato del SDD (## Allowed files, ## Do not load), el reporte de cierre y check_scope valen para todos los agentes; la calidad la sostienen el spec, los tests y el hook.",
+        code: `$ npx clckernel update . --add-agents claude,cursor
 Written:
    • .claude/agents/clckernel-builder.md
    • .claude/agents/clckernel-explorer.md
+   • .cursor/agents/clckernel-builder.md
+   • .cursor/agents/clckernel-explorer.md
+
+# Opcional, en .clckernel.yaml (el update siguiente lo escribe en los archivos de esa herramienta):
+agents:
+  models:
+    cursor: { builder: <id de modelo>, explorer: <id de modelo> }
 
 # En el SDD (sdds/<nombre>/01-spec.md), que leen todos los agentes y check_scope:
 ## Allowed files

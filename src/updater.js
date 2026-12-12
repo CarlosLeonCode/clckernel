@@ -228,9 +228,9 @@ function whatsNew({ catalog = SAFEGUARD_CATALOG, installedVersion = null, instal
 /**
  * Refreshes the harness of an installed project. It updates what the project
  * has and never adds guards or mirrors it does not have; options.addGuards opts guards in,
- * options.addAgents the Claude Code role agents (.claude/agents/clckernel-*.md).
+ * options.addAgents the role agents of the named tools (src/role-agents.js).
  * @param {string} [targetDir] - Project root
- * @param {{ dryRun?: boolean, addGuards?: string[]|'all', addAgents?: boolean, knownHashes?: object }} [options]
+ * @param {{ dryRun?: boolean, addGuards?: string[]|'all', addAgents?: string[]|'all', knownHashes?: object }} [options]
  */
 function updateHarness(targetDir = process.cwd(), options = {}) {
   const resolvedDir = path.resolve(targetDir);
@@ -250,6 +250,9 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
   // fails the whole update.
   const offered = manifestGuardNames(resolvedDir, detected);
   const { add: addGuards, foreign: foreignGuards } = validateAddGuards(options.addGuards, offered);
+  // --add-agents too: an unknown tool fails the whole update.
+  const { resolveRoleAgentTools } = require('./role-agents');
+  const addAgents = resolveRoleAgentTools(options.addAgents);
 
   // 2. Identify existing preserved assets
   const preserved = {
@@ -274,7 +277,7 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
     // Snapshot the installed skill first: the legacy copy is compared against it.
     const previousSkill = snapshotFiles(path.join(resolvedDir, SKILLS_REL, CURRENT_SKILL)).files;
     // Also refreshes the kernel-owned AGENTS.md sections (generator: syncAgentsSections).
-    const generated = generateHarness(resolvedDir, detected, { addGuards, addAgents: !!options.addAgents, projectConfig }) || {};
+    const generated = generateHarness(resolvedDir, detected, { addGuards, addAgents, projectConfig }) || {};
     const retired = retiredKernelGuards(io, resolvedDir, knownHashes);
     const cleanup = cleanupLegacyArtifacts(resolvedDir, previousSkill);
     const { ensureGitignoreEntries } = require('./gitignore');
@@ -366,7 +369,7 @@ function runUpdateJson(targetDir, options) {
   let payload;
   let result = null;
   try {
-    result = updateHarness(targetDir, { dryRun: !!options.dryRun, addGuards: options.addGuards, addAgents: !!options.addAgents });
+    result = updateHarness(targetDir, { dryRun: !!options.dryRun, addGuards: options.addGuards, addAgents: options.addAgents });
     payload = updatePlanJson(result);
   } catch (err) {
     payload = { contract: UPDATE_PLAN_CONTRACT, success: false, error: err.message };
@@ -385,7 +388,7 @@ async function runUpdate(targetDir = process.cwd(), options = {}) {
   console.log(`\n${colors.cyan}🔄 Actualizando CLC Kernel en:${colors.reset} ${targetDir}${dryRun ? ' (dry run)' : ''}\n`);
 
   try {
-    const result = updateHarness(targetDir, { dryRun, addGuards: options.addGuards, addAgents: !!options.addAgents });
+    const result = updateHarness(targetDir, { dryRun, addGuards: options.addGuards, addAgents: options.addAgents });
 
     for (const warning of result.configWarnings) {
       console.log(`${colors.amber}⚠ ${warning}${colors.reset}`);

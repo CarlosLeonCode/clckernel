@@ -9,25 +9,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Role agents for Claude Code, opt-in with `update --add-agents`: `.claude/agents/clckernel-builder.md`
-  (`model: sonnet`, no `Agent` tool; implements an approved SDD, given its path, with TDD, touching only the
-  files under `## Allowed files`; returns `DONE`, `BLOCKED` or `NEEDS_CONTEXT` with the test command and its
-  output; never commits or uses `--no-verify`) and `.claude/agents/clckernel-explorer.md` (`model: haiku`,
-  read-only, `omitClaudeMd: true`, cites `path:line`). The registry records `roleAgents: true` and later updates
-  refresh them under the usual protection (an edited one is kept, the new version goes to `*.clckernel-new`);
-  one the project deleted is not recreated, as with a deleted mirror (the plan lists it under *Role agents not
-  present*, `plan.roleAgentsSkipped` in `--json`, and `--add-agents` brings it back); with both deleted the
-  project has opted out.
-  A plain update or a fresh install never creates them: the plan lists them under *Available*, `--json` reports
-  `plan.roleAgents` (`available` or `installed`) and the install Next steps offer them. The templates ship in
-  `templates/claude-agents/` and are covered by `src/known-hashes.json`.
+- Role agents, opt-in per tool with `update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>` (also
+  `--add-agents=<...>`; an unknown tool or a missing value is rejected before anything is written). Each tool gets
+  `clckernel-builder` (implements an approved SDD, given its path, with TDD, touching only the files under
+  `## Allowed files`; returns `DONE`, `BLOCKED` or `NEEDS_CONTEXT` with the test command and its output; never
+  commits or uses `--no-verify`) and `clckernel-explorer` (read-only search citing `path:line`) in the folder and
+  format it documents: `.claude/agents/*.md`, `.cursor/agents/*.md`, `.gemini/agents/*.md`, `.codex/agents/*.toml`
+  (body in `developer_instructions`), `.github/agents/*.agent.md` and `.opencode/agents/*.md`. One body per role
+  (`templates/role-agents/<role>.md`); `scripts/build-role-agents.js` renders each tool's file into
+  `templates/role-agents/<tool>/`, and a test fails when they drift. What each file makes the tool enforce: Claude
+  Code, builder on `sonnet` without `Agent`, explorer on `haiku` with `Read, Glob, Grep` and `omitClaudeMd: true`;
+  Cursor, explorer `readonly: true`; Gemini CLI, explorer tools `read_file`, `grep_search`; Codex, explorer
+  `[features] shell_tool = false` (Codex has no read-only sandbox for a subagent, so its explorer is read-only only
+  by instruction); GitHub Copilot, builder `read, edit, search, execute`, explorer `read, search`; OpenCode,
+  `mode: subagent`, explorer denies `edit` and `shell`, builder denies `subagent`. The rest is instructions.
+  Non-Claude files set no model, so the subagent runs on the main agent's model and there is no model saving;
+  `agents.models.<tool>.{builder,explorer}` in `.clckernel.yaml` (validated by `tools/_config.js` and
+  `tools/_config.py`) writes a model into that tool's files, and the registry records what was written. The
+  registry records the tools as `roleAgents` (sorted list, omitted when empty); later updates refresh their files
+  under the usual protection (an edited one is kept, the new version goes to `*.clckernel-new`); a deleted file is
+  not recreated (*Role agents not present*, `plan.roleAgentsSkipped` in `--json`; `--add-agents <tool>` brings it
+  back) and a tool with both files deleted leaves the list. A plain update or a fresh install never creates them:
+  the plan lists the tools not installed under *Available* with the command, `--json` reports `plan.roleAgents`
+  (the installed tools) and the install Next steps offer them. Cursor's docs say it also reads `.claude/agents/`
+  (`.cursor/agents/` taking precedence); this is not verified here. The rendered files ship in `templates/` and
+  are covered by `src/known-hashes.json`.
 - The `feature` and `fix` playbooks: the SDD gains `## Allowed files` (one bullet per exact path) and
-  `## Do not load`. When the running agent is Claude Code and the builder exists, Green delegates the
-  implementation with the SDD path, then the main agent runs the tests and reads the diff itself, and takes the
-  task over on `BLOCKED` or two failures on one criterion; the explorer takes wide searches in Research. Every
-  other agent keeps the current loop. The closing report (status, test command and output, files touched, doubts)
-  applies to every agent. `update.md` explains `--add-agents` and stops for approval. Running the implementation
-  on a cheaper model can lower the cost; clckernel does not measure it.
+  `## Do not load`. A tool -> file table lists each tool's role agent files; when the tool running the playbook has
+  its `clckernel-builder` file, Green delegates by name with the SDD path, then the main agent runs the tests and
+  reads the diff itself, and takes the task over on `BLOCKED` or two failures on one criterion; the explorer takes
+  wide searches in Research. Otherwise the agent implements the SDD itself. The closing report (status, test
+  command and output, files touched, doubts) applies to every agent. `update.md` explains `--add-agents`, what each
+  tool's file enforces and the models, and stops for approval. clckernel does not measure cost.
 
 ### Changed
 

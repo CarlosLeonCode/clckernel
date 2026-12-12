@@ -174,8 +174,8 @@ Next steps
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
   5. Later, preview kernel updates with npx clckernel update --dry-run.
-  6. Using Claude Code? Optional role agents (an SDD builder on a cheaper model, a read-only explorer):
-     npx clckernel update --add-agents. Other agents ignore them.
+  6. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:
+     npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>
 ```
 
 - When the hook is not active (no git repository, a subdirectory of the repository, or `core.hooksPath`
@@ -344,35 +344,57 @@ npx clckernel journal add-cache .
 ```
 
 <a id="role-agents"></a>
-### 🤖 Role agents for Claude Code (optional: `--add-agents`)
-In a project with clckernel the agent that plans usually also implements and searches, on the same model.
-`npx clckernel update . --add-agents` installs two Claude Code subagents in `.claude/agents/`:
+### 🤖 Role agents (optional: `--add-agents <tools|all>`)
+In a project with clckernel the agent that plans usually also implements and searches. `npx clckernel update .
+--add-agents <claude,codex,copilot,cursor,gemini,opencode|all>` installs two subagents for each tool named, in
+the folder and format that tool documents:
 
-- `clckernel-builder` (`model: sonnet`; tools `Read, Edit, Write, Glob, Grep, Bash`, no `Agent`): implements an
-  approved SDD, given its path, with TDD, touching only the files under the SDD's `## Allowed files`. It returns
-  `NEEDS_CONTEXT` when the contract is ambiguous and `BLOCKED` after two failures on the same criterion, never
-  commits, never uses `--no-verify` and never edits kernel files. It closes with a report: status, the test
-  command and its output, the files touched and its doubts.
-- `clckernel-explorer` (`model: haiku`; tools `Read, Glob, Grep`; `omitClaudeMd: true`): read-only search that
-  cites `path:line` and says "not found" with where it looked.
+| Tool | Files | What the file makes the tool enforce |
+|---|---|---|
+| Claude Code (`claude`) | `.claude/agents/clckernel-{builder,explorer}.md` | builder on `sonnet` with `Read, Edit, Write, Glob, Grep, Bash` (no `Agent`); explorer on `haiku` with `Read, Glob, Grep`, `omitClaudeMd: true` |
+| Cursor (`cursor`) | `.cursor/agents/clckernel-{builder,explorer}.md` | explorer `readonly: true`; no field stops the builder from starting a subagent |
+| Gemini CLI (`gemini`) | `.gemini/agents/clckernel-{builder,explorer}.md` | explorer tools `read_file`, `grep_search` only; the builder inherits the tools; subagents cannot start subagents |
+| Codex (`codex`) | `.codex/agents/clckernel-{builder,explorer}.toml` | explorer with the shell tool off (`[features] shell_tool = false`). Codex has no read-only sandbox for a subagent, so its explorer is read-only only by instruction; Codex delegates only when an instruction asks (the playbooks do) |
+| GitHub Copilot (`copilot`) | `.github/agents/clckernel-{builder,explorer}.agent.md` | builder tools `read, edit, search, execute` (no `agent`); explorer `read, search` |
+| OpenCode (`opencode`) | `.opencode/agents/clckernel-{builder,explorer}.md` | `mode: subagent`; explorer denies `edit` and `shell`; builder denies `subagent` |
 
-The registry records `roleAgents: true` and later updates refresh both files under the same protection as any
-kernel file (an edited one is kept, the new version goes to `*.clckernel-new`). One the project deleted is not
-recreated, like a deleted mirror: `update` lists it as skipped and `--add-agents` brings it back. A plain update or a fresh install
-never creates them; `update` lists them under *Available* and `--json` reports `plan.roleAgents`
-(`available` or `installed`).
+Every tool gets the same body: `clckernel-builder` implements an approved SDD, given its path, with TDD,
+touching only the files under the SDD's `## Allowed files`; it returns `NEEDS_CONTEXT` when the contract is
+ambiguous and `BLOCKED` after two failures on the same criterion, never commits, never uses `--no-verify` and
+never edits kernel files, and closes with a report (status, the test command and its output, the files touched,
+its doubts). `clckernel-explorer` searches read-only, cites `path:line` and says "not found" with where it looked.
+Those rules are instructions in every tool; only the column above is enforced by the tool, and the pre-commit
+hook still checks every commit.
 
-**Only Claude Code uses them.** The `feature` and `fix` playbooks delegate to the builder only when the running
-agent is Claude Code and `.claude/agents/clckernel-builder.md` exists; the main agent then runs the tests and
-reads the diff itself, and takes the task over on `BLOCKED`. Cursor, Gemini CLI, Codex, Copilot and other agents
-keep the current loop unchanged, even in the same repository. The SDD contract sections (`## Allowed files`,
-`## Do not load`), the closing report and `check_scope` (which, when the SDD has `## Allowed files`, reads only
-that section) apply to every agent.
+**Models.** The Claude Code files set `sonnet` and `haiku`. The other files set no model: the subagent runs on
+the main agent's model, so there is no model saving, only the contract and a clean context. To pick a model,
+set it per tool in `.clckernel.yaml`; the next update writes it into that tool's files (`model:` in Markdown,
+`model = "..."` for Codex), and the registry records what was written, so the same config is not taken for an
+edit:
+```yaml
+agents:
+  models:
+    cursor: { builder: <model id>, explorer: <model id> }
+```
+clckernel does not check the ids and does not measure cost. Quality still comes from the spec, the tests and the
+pre-commit hook, not from the model.
 
-Running the implementation on a cheaper model **can** lower the cost; clckernel does not measure it. Quality
-still comes from the spec, the tests and the pre-commit hook, not from the model.
+**Delegation.** The `feature` and `fix` playbooks carry the tool -> file table: when the tool running them has
+its `clckernel-builder` file, it delegates by name with the path of the approved SDD, then runs the tests and
+reads the diff itself, and takes the task over on `BLOCKED`; otherwise it implements the SDD itself. The SDD
+contract sections (`## Allowed files`, `## Do not load`), the closing report and `check_scope` (which, when the
+SDD has `## Allowed files`, reads only that section) apply to every agent. Cursor's docs say it also reads
+`.claude/agents/` (with `.cursor/agents/` taking precedence): with only `claude` installed, Cursor may load
+those files too; this is not verified here.
+
+The registry records the tools as `roleAgents` (e.g. `["claude", "cursor"]`) and later updates refresh their files
+under the same protection as any kernel file (an edited one is kept, the new version goes to
+`*.clckernel-new`). A file the project deleted is not recreated, like a deleted mirror: `update` lists it as
+skipped and `--add-agents <tool>` brings it back; a tool with both files deleted leaves the list. A plain update
+or a fresh install never creates them; `update` lists the tools not installed under *Available* and `--json`
+reports `plan.roleAgents` (the installed tools) and `plan.roleAgentsSkipped`.
 ```bash
-npx clckernel update . --add-agents
+npx clckernel update . --add-agents claude,cursor
 ```
 
 ---
@@ -410,6 +432,7 @@ with `Invalid .clckernel.yaml: key "<key>" — <reason>` (nothing is written, th
 | `ui_reuse.primitives` | Globs of the UI primitives, exempt from the raw `<button>` / `<input>` / `<select>` rules | `**/components/ui/**` | `check_ui_reuse` |
 | `journal.dir` | Folder of the journal entries (`<dir>/<YYYY>/<YYYYMMDDTHHMMZ>-<change>.md`), inside the project | `docs/Journal` | `check_journal`, `clckernel journal` |
 | `journal.max_lines` | The most lines a journal entry may have (a positive integer) | `80` | `check_journal` |
+| `agents.models` | `{ <tool>: { builder, explorer } }`: the model `update` writes into that tool's role agent files (`codex`, `copilot`, `cursor`, `gemini`, `opencode`; Claude Code keeps `sonnet` / `haiku`). The ids are not checked | none: the file sets no model and the subagent uses the main agent's | update (`--add-agents`) |
 
 ```yaml
 exclude_paths: ["vendor/**"]

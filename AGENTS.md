@@ -69,5 +69,5 @@ When given `clckernel <action>` or `/clckernel <action>`, follow the matching pl
 | `clckernel doctor` | Diagnostics | `node bin/cli.js doctor .` |
 | `clckernel commit <message>` | Version Control | Tests and audit green, changes within the SDD scope, Conventional Commit without AI attribution; the hook must pass (never `--no-verify`). |
 | `clckernel guard create <name>` | Safeguards | Scaffold a guard in `tools/` with JS/Python parity and tests. |
-| `clckernel update` | Maintenance | `node bin/cli.js update <dir> [--dry-run] [--add-guards <a,b\|all>] [--add-agents]` against a consumer checkout. |
+| `clckernel update` | Maintenance | `node bin/cli.js update <dir> [--dry-run] [--add-guards <a,b\|all>] [--add-agents <tools\|all>]` against a consumer checkout. |
 | `clckernel start` | Setup | Not needed here: this repository is the kernel itself. |

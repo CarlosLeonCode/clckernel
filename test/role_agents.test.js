@@ -1,16 +1,17 @@
 /**
- * sdds/role-agents: opt-in Claude Code role agents. `update --add-agents`
- * installs .claude/agents/clckernel-builder.md (implements an approved SDD on
- * a cheaper model) and clckernel-explorer.md (read-only search), records
- * roleAgents in the registry and refreshes them on later updates under the
- * same protection as any kernel file. The playbooks delegate to them only
- * when the running agent is Claude Code and the file exists. One group per
- * item of the TDD plan.
+ * sdds/role-agents and sdds/role-agents-multi: opt-in role agents
+ * (clckernel-builder implements an approved SDD, clckernel-explorer searches
+ * read-only) for every AI tool that reads project subagents: Claude Code,
+ * Cursor, Gemini CLI, Codex, Copilot and OpenCode. One body per role in
+ * templates/role-agents/<role>.md; scripts/build-role-agents.js renders each
+ * tool's file into templates/role-agents/<tool>/. `update --add-agents
+ * <tools|all>` installs them, the registry records the tools, and later
+ * updates refresh them under the same protection as any kernel file. One
+ * group per item of the TDD plan.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
@@ -22,34 +23,121 @@ const { updateHarness } = require('../src/updater');
 
 const ROOT = path.resolve(__dirname, '..');
 const CLI = path.join(ROOT, 'bin', 'cli.js');
-const TEMPLATES = path.join(ROOT, 'templates', 'claude-agents');
-const AGENT_FILES = ['clckernel-builder.md', 'clckernel-explorer.md'];
-const AGENT_PATHS = AGENT_FILES.map((f) => `.claude/agents/${f}`);
+const TEMPLATES = path.join(ROOT, 'templates', 'role-agents');
 const REGISTRY = 'tools/.clckernel-managed.json';
 const ANSI = /\x1b\[[0-9;]*m/g;
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
 
-// Frontmatter fields Claude Code documents for subagents (code.claude.com/docs/en/sub-agents).
-// Unknown fields are ignored silently, so a typo must fail here.
-const DOCUMENTED_FIELDS = [
-  'name', 'description', 'tools', 'disallowedTools', 'model', 'permissionMode', 'maxTurns', 'skills',
-  'mcpServers', 'hooks', 'memory', 'background', 'omitClaudeMd', 'effort', 'isolation', 'color', 'initialPrompt',
-];
+// Where each tool reads project subagents (the spec's evidence table).
+const TOOL_PATHS = {
+  claude: ['.claude/agents/clckernel-builder.md', '.claude/agents/clckernel-explorer.md'],
+  codex: ['.codex/agents/clckernel-builder.toml', '.codex/agents/clckernel-explorer.toml'],
+  copilot: ['.github/agents/clckernel-builder.agent.md', '.github/agents/clckernel-explorer.agent.md'],
+  cursor: ['.cursor/agents/clckernel-builder.md', '.cursor/agents/clckernel-explorer.md'],
+  gemini: ['.gemini/agents/clckernel-builder.md', '.gemini/agents/clckernel-explorer.md'],
+  opencode: ['.opencode/agents/clckernel-builder.md', '.opencode/agents/clckernel-explorer.md'],
+};
+const TOOLS = Object.keys(TOOL_PATHS).sort();
+const ROLES = ['builder', 'explorer'];
+const template = (tool, rel) => path.join(TEMPLATES, tool, path.posix.basename(rel));
+const agentFile = (tool, role) => TOOL_PATHS[tool][ROLES.indexOf(role)];
 
-/** `key: value` pairs of a Markdown frontmatter (the subset the templates use). */
-function frontmatter(text) {
-  const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  assert.ok(m, 'the file opens with a --- frontmatter block');
+// Header fields each tool documents for a subagent file. Unknown fields are not
+// documented as ignored anywhere, so a typo or a field of another tool fails here.
+const DOCUMENTED_FIELDS = {
+  claude: ['name', 'description', 'tools', 'disallowedTools', 'model', 'permissionMode', 'maxTurns', 'skills',
+    'mcpServers', 'hooks', 'memory', 'background', 'omitClaudeMd', 'effort', 'isolation', 'color', 'initialPrompt'],
+  cursor: ['name', 'description', 'model', 'readonly', 'is_background'],
+  gemini: ['name', 'description', 'kind', 'tools', 'model', 'temperature', 'max_turns', 'timeout_mins'],
+  codex: ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort', 'features'],
+  copilot: ['name', 'description', 'target', 'tools', 'model', 'disable-model-invocation', 'user-invocable',
+    'mcp-servers', 'metadata'],
+  opencode: ['description', 'mode', 'model', 'temperature', 'top_p', 'prompt', 'permissions', 'steps', 'hidden',
+    'disable', 'color'],
+};
+const REQUIRED_FIELDS = {
+  claude: ['name', 'description', 'model', 'tools'],
+  cursor: ['name', 'description'],
+  gemini: ['name', 'description'],
+  codex: ['name', 'description', 'developer_instructions'],
+  copilot: ['description'],
+  opencode: ['description', 'mode'],
+};
+
+const unquote = (value) => (/^["']/.test(value) ? JSON.parse(value.replace(/^'(.*)'$/, '"$1"')) : value);
+
+/**
+ * A Markdown file's frontmatter (the subset the templates use: `key: value`,
+ * block lists of scalars or of mappings) and its body.
+ */
+function markdownAgent(text) {
+  const m = /^---\n([\s\S]*?)\n---\n\n/.exec(text);
+  assert.ok(m, 'the file opens with a --- frontmatter block and a blank line');
   const fields = {};
+  let current = null;
   for (const line of m[1].split('\n')) {
-    const kv = /^([A-Za-z]+):\s*(.*)$/.exec(line);
-    assert.ok(kv, `not a key: value line: ${line}`);
-    fields[kv[1]] = kv[2].trim();
+    const kv = /^([A-Za-z_-]+):(?: (.*))?$/.exec(line);
+    if (kv) {
+      current = kv[1];
+      assert.ok(!(current in fields), `duplicate field ${current}`);
+      fields[current] = kv[2] === undefined ? [] : unquote(kv[2].trim());
+      continue;
+    }
+    assert.ok(current && Array.isArray(fields[current]), `not a key: value line: ${line}`);
+    const pair = /^ {2}- ([\w-]+): (.*)$/.exec(line);
+    const scalar = /^ {2}- (.*)$/.exec(line);
+    const nested = /^ {4}([\w-]+): (.*)$/.exec(line);
+    if (pair) fields[current].push({ [pair[1]]: unquote(pair[2]) });
+    else if (scalar) fields[current].push(unquote(scalar[1]));
+    else if (nested) fields[current][fields[current].length - 1][nested[1]] = unquote(nested[2]);
+    else assert.fail(`unexpected line: ${line}`);
   }
-  return fields;
+  return { fields, body: text.slice(m[0].length) };
+}
+
+/** The TOML subset of the Codex files: strings, booleans, ''' literals, [tables]. */
+function tomlAgent(text) {
+  const out = {};
+  let table = out;
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === '') continue;
+    const header = /^\[([\w.]+)\]$/.exec(line);
+    if (header) {
+      assert.ok(!(header[1] in out), `duplicate table ${header[1]}`);
+      table = out[header[1]] = {};
+      continue;
+    }
+    const kv = /^([\w-]+) = (.*)$/.exec(line);
+    assert.ok(kv, `not a key = value line: ${line}`);
+    assert.ok(!(kv[1] in table), `duplicate key ${kv[1]}`);
+    if (kv[2] === "'''") {
+      // A multi-line literal string: the newline right after ''' is trimmed.
+      let j = i + 1;
+      while (j < lines.length && !lines[j].endsWith("'''")) j++;
+      assert.ok(j < lines.length, `unterminated ''' for ${kv[1]}`);
+      table[kv[1]] = [...lines.slice(i + 1, j), lines[j].slice(0, -3)].join('\n');
+      i = j;
+    } else if (kv[2] === 'true' || kv[2] === 'false') {
+      table[kv[1]] = kv[2] === 'true';
+    } else {
+      assert.match(kv[2], /^".*"$/, `${kv[1]}: a basic string`);
+      table[kv[1]] = JSON.parse(kv[2]);
+    }
+  }
+  return out;
+}
+
+/** { fields, body } of any tool's file. */
+function parseAgent(tool, text) {
+  if (tool !== 'codex') return markdownAgent(text);
+  const { developer_instructions: body, ...rest } = tomlAgent(text);
+  return { fields: { ...rest, developer_instructions: body }, body };
 }
 const toolList = (value) => value.split(',').map((t) => t.trim()).filter(Boolean);
+const flowList = (value) => JSON.parse(value.replace(/'/g, '"'));
 
 const quietly = (fn) => {
   const { log, warn } = console;
@@ -70,13 +158,15 @@ const write = (dir, rel, content) => {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
   fs.writeFileSync(path.join(dir, rel), content);
 };
+const exists = (dir, rel) => fs.existsSync(path.join(dir, rel));
+const sameAsTemplate = (dir, tool, rel) => fs.readFileSync(path.join(dir, rel)).equals(fs.readFileSync(template(tool, rel)));
 
 const PROJECT = {
   'skills/research/SKILL.md': '---\nname: research\ndescription: Researches a topic.\n---\n# Research\n\nHITL: the operator approves the brief.\n',
 };
 
-function installed() {
-  const dir = createTmpProject(PROJECT);
+function installed(extra = {}) {
+  const dir = createTmpProject({ ...PROJECT, ...extra });
   git(dir, 'init', '-q');
   quietly(() => generateHarness(dir, autoDetectStack(dir)));
   return dir;
@@ -98,26 +188,62 @@ function tree(dir) {
   return out.sort();
 }
 
-// ── Item 1: the templates ───────────────────────────────────────────────────
+// ── Item 1: one source per role, one rendered file per tool ─────────────────
 
-describe('item 1: the role agent templates', () => {
-  for (const file of AGENT_FILES) {
-    it(`${file}: valid frontmatter with only documented fields and the clckernel- prefix`, () => {
-      const fields = frontmatter(fs.readFileSync(path.join(TEMPLATES, file), 'utf-8'));
-      for (const key of ['name', 'description', 'model', 'tools']) assert.ok(fields[key], `${file} lacks ${key}`);
-      assert.deepStrictEqual(Object.keys(fields).filter((k) => !DOCUMENTED_FIELDS.includes(k)), []);
-      assert.strictEqual(fields.name, file.replace(/\.md$/, ''));
-      assert.match(fields.name, /^clckernel-/);
-      assert.match(fields.model, /^(sonnet|opus|haiku|inherit|claude-[\w.-]+)$/);
-    });
+describe('item 1: the source and the generator', () => {
+  it('templates/claude-agents/ is gone: the bodies live in templates/role-agents/', () => {
+    assert.ok(!fs.existsSync(path.join(ROOT, 'templates', 'claude-agents')));
+    for (const role of ROLES) assert.ok(fs.existsSync(path.join(TEMPLATES, `${role}.md`)), role);
+  });
+
+  it('the bodies hold no frontmatter', () => {
+    for (const role of ROLES) assert.doesNotMatch(fs.readFileSync(path.join(TEMPLATES, `${role}.md`), 'utf-8'), /^---/);
+  });
+
+  it('scripts/build-role-agents.js renders exactly the committed files (run it after editing a body)', () => {
+    const { render } = require('../scripts/build-role-agents');
+    const rendered = render();
+    const expected = TOOLS.flatMap((tool) => TOOL_PATHS[tool].map((rel) => `${tool}/${path.posix.basename(rel)}`)).sort();
+    assert.deepStrictEqual(Object.keys(rendered).sort(), expected);
+    for (const [rel, content] of Object.entries(rendered)) {
+      assert.strictEqual(fs.readFileSync(path.join(TEMPLATES, rel), 'utf-8'), content,
+        `templates/role-agents/${rel} is stale: run \`node scripts/build-role-agents.js\``);
+    }
+    for (const tool of TOOLS) {
+      assert.deepStrictEqual(fs.readdirSync(path.join(TEMPLATES, tool)).sort(),
+        TOOL_PATHS[tool].map((rel) => path.posix.basename(rel)).sort(), `no extra files in templates/role-agents/${tool}/`);
+    }
+  });
+
+  for (const tool of TOOLS) {
+    for (const role of ROLES) {
+      const rel = agentFile(tool, role);
+      it(`${tool} ${role}: the shared body and only the fields ${tool} documents`, () => {
+        const { fields, body } = parseAgent(tool, fs.readFileSync(template(tool, rel), 'utf-8'));
+        assert.strictEqual(body, fs.readFileSync(path.join(TEMPLATES, `${role}.md`), 'utf-8'), 'the body is the shared one');
+        assert.deepStrictEqual(Object.keys(fields).filter((k) => !DOCUMENTED_FIELDS[tool].includes(k)), [],
+          `fields ${tool} does not document`);
+        for (const key of REQUIRED_FIELDS[tool]) assert.ok(fields[key], `${tool} requires ${key}`);
+        if ('name' in fields) assert.strictEqual(fields.name, `clckernel-${role}`);
+        assert.ok(String(fields.description).startsWith(role === 'builder'
+          ? 'Implements an approved clckernel SDD' : 'Read-only code search for clckernel work'), 'the same description');
+      });
+    }
   }
 
-  it('the builder runs on sonnet, cannot spawn agents and works to the SDD contract', () => {
-    const text = fs.readFileSync(path.join(TEMPLATES, 'clckernel-builder.md'), 'utf-8');
-    const fields = frontmatter(text);
-    assert.strictEqual(fields.model, 'sonnet');
-    assert.deepStrictEqual(toolList(fields.tools), ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash']);
-    assert.ok(!toolList(fields.tools).includes('Agent'));
+  it('the descriptions are the same for every tool', () => {
+    for (const role of ROLES) {
+      const texts = new Set(TOOLS.map((tool) => parseAgent(tool, fs.readFileSync(template(tool, agentFile(tool, role)), 'utf-8')).fields.description));
+      assert.strictEqual(texts.size, 1, `${role}: ${[...texts].join(' | ')}`);
+    }
+  });
+
+  it("codex: the body never contains ''' (it is a TOML multi-line literal string)", () => {
+    for (const role of ROLES) assert.ok(!fs.readFileSync(path.join(TEMPLATES, `${role}.md`), 'utf-8').includes("'''"), role);
+  });
+
+  it('the builder works to the SDD contract and never edits any clckernel role agent file', () => {
+    const text = fs.readFileSync(path.join(TEMPLATES, 'builder.md'), 'utf-8');
     for (const needle of ['## Allowed files', 'NEEDS_CONTEXT', 'BLOCKED', 'DONE', '--no-verify', 'tools/',
       '.agents/skills/clckernel_cli/', 'tools/.clckernel-managed.json']) {
       assert.ok(text.includes(needle), `the builder does not mention ${needle}`);
@@ -125,68 +251,197 @@ describe('item 1: the role agent templates', () => {
     assert.match(text, /never commit/i);
     assert.match(text, /two failures/i);
     assert.match(text, /failing test/i);
+    assert.ok(text.includes("the clckernel role agent files (`clckernel-builder` / `clckernel-explorer` under any tool's agents folder)"));
+    assert.ok(!text.includes('.claude/agents/clckernel-*.md'), 'not only the Claude Code folder');
   });
 
-  it('the explorer runs on haiku, read-only, without CLAUDE.md, and cites path:line', () => {
-    const text = fs.readFileSync(path.join(TEMPLATES, 'clckernel-explorer.md'), 'utf-8');
-    const fields = frontmatter(text);
-    assert.strictEqual(fields.model, 'haiku');
-    assert.deepStrictEqual(toolList(fields.tools), ['Read', 'Glob', 'Grep']);
-    for (const tool of ['Edit', 'Write', 'Bash', 'Agent']) assert.ok(!toolList(fields.tools).includes(tool), tool);
-    assert.strictEqual(fields.omitClaudeMd, 'true');
+  it('the explorer is read-only, cites path:line and keeps its handoff short', () => {
+    const text = fs.readFileSync(path.join(TEMPLATES, 'explorer.md'), 'utf-8');
+    assert.match(text, /never edit, create or delete files/);
     assert.ok(text.includes('path:line'));
     assert.match(text, /not found/i);
     assert.match(text, /2,000 tokens/);
   });
 
-  it('package.json publishes templates/ and known-hashes covers the templates at their project path', () => {
+  it('package.json publishes templates/ and known-hashes covers every tool file at its project path', () => {
     const pkg = JSON.parse(read('package.json'));
     assert.ok(pkg.files.includes('templates'), JSON.stringify(pkg.files));
     const table = require('../src/known-hashes.json');
-    for (const file of AGENT_FILES) {
-      const bytes = fs.readFileSync(path.join(TEMPLATES, file));
-      assert.ok((table[`.claude/agents/${file}`] || []).includes(sha(bytes)),
-        'src/known-hashes.json is stale: run `node scripts/build-known-hashes.js`');
+    for (const tool of TOOLS) {
+      for (const rel of TOOL_PATHS[tool]) {
+        assert.ok((table[rel] || []).includes(sha(fs.readFileSync(template(tool, rel)))),
+          `${rel}: src/known-hashes.json is stale: run \`node scripts/build-known-hashes.js\``);
+      }
     }
+    const { consumerPath } = require('../scripts/build-known-hashes');
+    assert.strictEqual(consumerPath('templates/claude-agents/clckernel-builder.md'), '.claude/agents/clckernel-builder.md',
+      'the shipped history of the Claude Code templates still maps to .claude/agents/');
+    assert.strictEqual(consumerPath('templates/role-agents/builder.md'), null, 'a body is not installed');
+    assert.strictEqual(consumerPath('templates/role-agents/codex/clckernel-explorer.toml'), '.codex/agents/clckernel-explorer.toml');
   });
 });
 
-// ── Item 2: update --add-agents ─────────────────────────────────────────────
+// ── Item 2: permissions per tool ────────────────────────────────────────────
 
-describe('item 2: update --add-agents', () => {
-  it('writes both agents, byte for byte, and records roleAgents: true', () => {
+describe('item 2: what each tool file allows', () => {
+  const fieldsOf = (tool, role) => parseAgent(tool, fs.readFileSync(template(tool, agentFile(tool, role)), 'utf-8')).fields;
+
+  it('claude: exactly the frontmatter shipped before (sonnet builder without Agent, haiku explorer read-only)', () => {
+    const builder = fieldsOf('claude', 'builder');
+    assert.deepStrictEqual(Object.keys(builder), ['name', 'description', 'model', 'tools']);
+    assert.strictEqual(builder.model, 'sonnet');
+    assert.deepStrictEqual(toolList(builder.tools), ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash']);
+    const explorer = fieldsOf('claude', 'explorer');
+    assert.deepStrictEqual(Object.keys(explorer), ['name', 'description', 'model', 'tools', 'omitClaudeMd']);
+    assert.strictEqual(explorer.model, 'haiku');
+    assert.deepStrictEqual(toolList(explorer.tools), ['Read', 'Glob', 'Grep']);
+    assert.strictEqual(explorer.omitClaudeMd, 'true');
+  });
+
+  it('no other tool fixes a model by default (it inherits the main agent\'s)', () => {
+    for (const tool of TOOLS.filter((t) => t !== 'claude')) {
+      for (const role of ROLES) assert.ok(!('model' in fieldsOf(tool, role)), `${tool} ${role}`);
+    }
+  });
+
+  it('cursor: the explorer is readonly; the builder has no such field', () => {
+    assert.deepStrictEqual(fieldsOf('cursor', 'explorer'), { ...fieldsOf('cursor', 'explorer'), readonly: 'true' });
+    assert.deepStrictEqual(Object.keys(fieldsOf('cursor', 'builder')), ['name', 'description']);
+    assert.deepStrictEqual(Object.keys(fieldsOf('cursor', 'explorer')), ['name', 'description', 'readonly']);
+  });
+
+  it('gemini: the explorer gets only read_file and grep_search; the builder inherits the tools', () => {
+    assert.deepStrictEqual(fieldsOf('gemini', 'explorer').tools, ['read_file', 'grep_search']);
+    assert.deepStrictEqual(Object.keys(fieldsOf('gemini', 'builder')), ['name', 'description']);
+  });
+
+  it('codex: the explorer turns the shell tool off; the builder has no [features]', () => {
+    assert.deepStrictEqual(fieldsOf('codex', 'explorer').features, { shell_tool: false });
+    assert.ok(!('features' in fieldsOf('codex', 'builder')));
+    const text = fs.readFileSync(template('codex', agentFile('codex', 'explorer')), 'utf-8');
+    assert.ok(text.indexOf('[features]') > text.lastIndexOf("'''"), '[features] comes after the top-level keys');
+  });
+
+  it('copilot: builder read/edit/search/execute (no agent), explorer read/search', () => {
+    assert.deepStrictEqual(flowList(fieldsOf('copilot', 'builder').tools), ['read', 'edit', 'search', 'execute']);
+    assert.deepStrictEqual(flowList(fieldsOf('copilot', 'explorer').tools), ['read', 'search']);
+  });
+
+  it('opencode: subagents; the explorer denies edit and shell, the builder denies subagent', () => {
+    const deny = (action) => ({ action, resource: '*', effect: 'deny' });
+    for (const role of ROLES) assert.strictEqual(fieldsOf('opencode', role).mode, 'subagent');
+    assert.deepStrictEqual(fieldsOf('opencode', 'explorer').permissions, [deny('edit'), deny('shell')]);
+    assert.deepStrictEqual(fieldsOf('opencode', 'builder').permissions, [deny('subagent')]);
+  });
+});
+
+// ── Item 3: update --add-agents <tools|all> ─────────────────────────────────
+
+describe('item 3: update --add-agents <tools|all>', () => {
+  it('cursor,codex writes only those files, byte for byte, and records ["codex", "cursor"]', () => {
     const dir = installed();
     try {
-      const res = cli(['update', dir, '--add-agents']);
+      const res = cli(['update', dir, '--add-agents', 'cursor,codex']);
       assert.strictEqual(res.status, 0, res.out);
-      for (const file of AGENT_FILES) {
-        assert.ok(fs.readFileSync(path.join(dir, '.claude', 'agents', file)).equals(fs.readFileSync(path.join(TEMPLATES, file))), file);
+      for (const tool of ['codex', 'cursor']) for (const rel of TOOL_PATHS[tool]) assert.ok(sameAsTemplate(dir, tool, rel), rel);
+      for (const tool of ['claude', 'copilot', 'gemini', 'opencode']) {
+        for (const rel of TOOL_PATHS[tool]) assert.ok(!exists(dir, rel), `${rel} was not requested`);
       }
       const registry = JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8'));
-      assert.strictEqual(registry.roleAgents, true);
-      assert.strictEqual(readRegistry(dir).roleAgents, true);
+      assert.deepStrictEqual(registry.roleAgents, ['codex', 'cursor']);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, ['codex', 'cursor']);
       const files = registry.files.map((f) => f.path);
-      for (const rel of AGENT_PATHS) assert.ok(files.includes(rel), `${rel} is registered with its hash`);
+      for (const rel of [...TOOL_PATHS.codex, ...TOOL_PATHS.cursor]) assert.ok(files.includes(rel), `${rel} is registered with its hash`);
     } finally {
       teardown(dir);
     }
   });
 
-  it('a later update without the flag refreshes them (a stale kernel copy is rewritten)', () => {
+  it('--add-agents=all writes the twelve files and records every tool', () => {
     const dir = installed();
     try {
-      quietly(() => updateHarness(dir, { addAgents: true }));
-      const stale = '---\nname: clckernel-builder\ndescription: old\n---\nold\n';
-      write(dir, AGENT_PATHS[0], stale);
+      const res = cli(['update', dir, '--add-agents=all']);
+      assert.strictEqual(res.status, 0, res.out);
+      for (const tool of TOOLS) for (const rel of TOOL_PATHS[tool]) assert.ok(sameAsTemplate(dir, tool, rel), rel);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, TOOLS);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a second --add-agents adds tools to the recorded ones', () => {
+    const dir = installed();
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['gemini'] }));
+      const result = quietly(() => updateHarness(dir, { addAgents: ['claude'] }));
+      assert.deepStrictEqual(result.plan.roleAgents, ['claude', 'gemini']);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, ['claude', 'gemini']);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('an unknown tool, a missing value, a repeated flag or the flag outside update is rejected without writing', () => {
+    const dir = installed();
+    try {
+      const before = tree(dir);
+      for (const args of [
+        ['update', dir, '--add-agents'],
+        ['update', dir, '--add-agents', '--dry-run'],
+        ['update', dir, '--add-agents='],
+        ['update', dir, '--add-agents', 'vim'],
+        ['update', dir, '--add-agents=claude,vim'],
+        ['update', dir, '--add-agents', 'claude', '--add-agents', 'cursor'],
+        [dir, '--yes', '--add-agents', 'claude'],
+        ['audit', dir, '--add-agents', 'claude'],
+        ['start', '--add-agents'],
+      ]) {
+        const res = cli(args);
+        assert.strictEqual(res.status, 1, `${args.join(' ')}: ${res.out}`);
+        assert.match(res.out, /Unknown input|agent command|unknown tool/, args.join(' '));
+      }
+      const res = cli(['update', dir, '--add-agents', 'vim', '--json']);
+      assert.strictEqual(res.status, 1, res.out);
+      assert.match(JSON.parse(res.stdout).error, /unknown tool\(s\) vim \(available: claude, codex, copilot, cursor, gemini, opencode, all\)/);
+      assert.deepStrictEqual(tree(dir), before);
+      assert.throws(() => updateHarness(dir, { addAgents: ['claude', 'emacs'] }), /unknown tool\(s\) emacs/);
+      assert.deepStrictEqual(tree(dir), before);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a registry with roleAgents: true (installed before the list) is read as ["claude"]', () => {
+    const dir = installed();
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['claude'] }));
       const registry = JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8'));
-      registry.files = registry.files.map((f) => (f.path === AGENT_PATHS[0] ? { ...f, sha256: sha(Buffer.from(stale)) } : f));
+      write(dir, REGISTRY, JSON.stringify({ ...registry, roleAgents: true }, null, 2) + '\n');
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, ['claude']);
+      const result = quietly(() => updateHarness(dir));
+      assert.deepStrictEqual(result.plan.roleAgents, ['claude']);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8')).roleAgents, ['claude']);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a later update without the flag refreshes each recorded tool (a stale kernel copy is rewritten)', () => {
+    const dir = installed();
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['opencode', 'claude'] }));
+      const stale = '---\ndescription: old\nmode: subagent\n---\n\nold\n';
+      const rel = TOOL_PATHS.opencode[0];
+      write(dir, rel, stale);
+      const registry = JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8'));
+      registry.files = registry.files.map((f) => (f.path === rel ? { ...f, sha256: sha(Buffer.from(stale)) } : f));
       write(dir, REGISTRY, JSON.stringify(registry, null, 2) + '\n');
 
       const result = quietly(() => updateHarness(dir));
-      assert.ok(result.plan.written.includes(AGENT_PATHS[0]), JSON.stringify(result.plan.written));
-      assert.ok(fs.readFileSync(path.join(dir, AGENT_PATHS[0])).equals(fs.readFileSync(path.join(TEMPLATES, AGENT_FILES[0]))));
-      assert.strictEqual(result.plan.roleAgents, 'installed');
-      assert.strictEqual(readRegistry(dir).roleAgents, true);
+      assert.ok(result.plan.written.includes(rel), JSON.stringify(result.plan.written));
+      assert.ok(sameAsTemplate(dir, 'opencode', rel));
+      assert.deepStrictEqual(result.plan.roleAgents, ['claude', 'opencode']);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, ['claude', 'opencode']);
     } finally {
       teardown(dir);
     }
@@ -195,72 +450,77 @@ describe('item 2: update --add-agents', () => {
   it('an edited agent is kept and the new version goes to .clckernel-new', () => {
     const dir = installed();
     try {
-      quietly(() => updateHarness(dir, { addAgents: true }));
-      const edited = `${fs.readFileSync(path.join(dir, AGENT_PATHS[1]), 'utf-8')}\nProject note.\n`;
-      write(dir, AGENT_PATHS[1], edited);
+      quietly(() => updateHarness(dir, { addAgents: ['copilot'] }));
+      const rel = TOOL_PATHS.copilot[1];
+      const edited = `${fs.readFileSync(path.join(dir, rel), 'utf-8')}\nProject note.\n`;
+      write(dir, rel, edited);
       const result = quietly(() => updateHarness(dir));
-      assert.strictEqual(fs.readFileSync(path.join(dir, AGENT_PATHS[1]), 'utf-8'), edited);
-      assert.ok(fs.readFileSync(path.join(dir, `${AGENT_PATHS[1]}.clckernel-new`)).equals(fs.readFileSync(path.join(TEMPLATES, AGENT_FILES[1]))));
-      assert.ok(result.plan.protected.some((p) => p.path === AGENT_PATHS[1]), JSON.stringify(result.plan.protected));
+      assert.strictEqual(fs.readFileSync(path.join(dir, rel), 'utf-8'), edited);
+      assert.ok(fs.readFileSync(path.join(dir, `${rel}.clckernel-new`)).equals(fs.readFileSync(template('copilot', rel))));
+      assert.ok(result.plan.protected.some((p) => p.path === rel), JSON.stringify(result.plan.protected));
     } finally {
       teardown(dir);
     }
   });
 
   // A role agent the project deleted is its decision, as with a deleted IDE mirror:
-  // a plain update does not write it back; --add-agents does.
-  it('an agent the project deleted is not recreated; the other is still refreshed', () => {
+  // a plain update does not write it back; --add-agents <tool> does.
+  it('a deleted file is not recreated; the other one and the other tools are still refreshed', () => {
     const dir = installed();
     try {
-      quietly(() => updateHarness(dir, { addAgents: true }));
-      fs.unlinkSync(path.join(dir, AGENT_PATHS[0]));
+      quietly(() => updateHarness(dir, { addAgents: ['claude', 'gemini'] }));
+      fs.unlinkSync(path.join(dir, TOOL_PATHS.gemini[0]));
       const result = quietly(() => updateHarness(dir));
-      assert.ok(!fs.existsSync(path.join(dir, AGENT_PATHS[0])), 'the deleted builder stays deleted');
-      assert.ok(fs.existsSync(path.join(dir, AGENT_PATHS[1])));
-      assert.deepStrictEqual(result.plan.roleAgentsSkipped, [AGENT_PATHS[0]]);
-      assert.strictEqual(result.plan.roleAgents, 'installed');
-      assert.strictEqual(readRegistry(dir).roleAgents, true);
+      assert.ok(!exists(dir, TOOL_PATHS.gemini[0]), 'the deleted builder stays deleted');
+      assert.ok(exists(dir, TOOL_PATHS.gemini[1]));
+      assert.deepStrictEqual(result.plan.roleAgentsSkipped, [TOOL_PATHS.gemini[0]]);
+      assert.deepStrictEqual(result.plan.roleAgents, ['claude', 'gemini']);
       const res = cli(['update', dir, '--dry-run']);
-      assert.match(res.out, /Role agents not present \(skipped; --add-agents brings them back\)[\s\S]*clckernel-builder\.md/, res.out);
+      assert.match(res.out, /Role agents not present \(skipped; --add-agents <tool> brings them back\)[\s\S]*\.gemini\/agents\/clckernel-builder\.md/, res.out);
     } finally {
       teardown(dir);
     }
   });
 
-  it('with both agents deleted the project has opted out: available again, no roleAgents in the registry', () => {
+  it('a tool with both files deleted leaves the registry; the others stay', () => {
     const dir = installed();
     try {
-      quietly(() => updateHarness(dir, { addAgents: true }));
-      for (const rel of AGENT_PATHS) fs.unlinkSync(path.join(dir, rel));
+      quietly(() => updateHarness(dir, { addAgents: ['claude', 'cursor'] }));
+      for (const rel of TOOL_PATHS.cursor) fs.unlinkSync(path.join(dir, rel));
       const result = quietly(() => updateHarness(dir));
-      for (const rel of AGENT_PATHS) assert.ok(!fs.existsSync(path.join(dir, rel)), `${rel} stays deleted`);
-      assert.strictEqual(result.plan.roleAgents, 'available');
-      assert.notStrictEqual(readRegistry(dir).roleAgents, true);
+      for (const rel of TOOL_PATHS.cursor) assert.ok(!exists(dir, rel), `${rel} stays deleted`);
+      assert.deepStrictEqual(result.plan.roleAgents, ['claude']);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, ['claude']);
+      for (const rel of TOOL_PATHS.claude) fs.unlinkSync(path.join(dir, rel));
+      quietly(() => updateHarness(dir));
+      const registry = JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8'));
+      assert.ok(!('roleAgents' in registry), 'omitted when empty');
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, []);
     } finally {
       teardown(dir);
     }
   });
 
-  it('--add-agents brings a deleted agent back', () => {
+  it('--add-agents <tool> brings a deleted file back', () => {
     const dir = installed();
     try {
-      quietly(() => updateHarness(dir, { addAgents: true }));
-      fs.unlinkSync(path.join(dir, AGENT_PATHS[0]));
-      const result = quietly(() => updateHarness(dir, { addAgents: true }));
-      assert.ok(fs.readFileSync(path.join(dir, AGENT_PATHS[0])).equals(fs.readFileSync(path.join(TEMPLATES, AGENT_FILES[0]))));
+      quietly(() => updateHarness(dir, { addAgents: ['codex'] }));
+      fs.unlinkSync(path.join(dir, TOOL_PATHS.codex[0]));
+      const result = quietly(() => updateHarness(dir, { addAgents: ['codex'] }));
+      assert.ok(sameAsTemplate(dir, 'codex', TOOL_PATHS.codex[0]));
       assert.deepStrictEqual(result.plan.roleAgentsSkipped, []);
     } finally {
       teardown(dir);
     }
   });
 
-  it('a plain update never creates them', () => {
+  it('a plain update never creates them and writes no roleAgents', () => {
     const dir = installed();
     try {
       const res = cli(['update', dir]);
       assert.strictEqual(res.status, 0, res.out);
-      assert.ok(!fs.existsSync(path.join(dir, '.claude', 'agents')));
-      assert.notStrictEqual(readRegistry(dir).roleAgents, true);
+      for (const tool of TOOLS) for (const rel of TOOL_PATHS[tool]) assert.ok(!exists(dir, rel), rel);
+      assert.deepStrictEqual(readRegistry(dir).roleAgents, []);
       const registry = JSON.parse(fs.readFileSync(path.join(dir, REGISTRY), 'utf-8'));
       assert.ok(!('roleAgents' in registry), 'the field is only written once the agents are opted in');
     } finally {
@@ -268,73 +528,187 @@ describe('item 2: update --add-agents', () => {
     }
   });
 
-  it('--dry-run --add-agents writes nothing and plans both files', () => {
+  it('--dry-run --add-agents writes nothing and plans the files', () => {
     const dir = installed();
     try {
       const before = tree(dir);
-      const res = cli(['update', dir, '--add-agents', '--dry-run', '--json']);
+      const res = cli(['update', dir, '--add-agents', 'gemini,copilot', '--dry-run', '--json']);
       assert.strictEqual(res.status, 0, res.out);
       assert.deepStrictEqual(tree(dir), before);
       const out = JSON.parse(res.stdout);
-      assert.strictEqual(out.plan.roleAgents, 'installed');
-      for (const rel of AGENT_PATHS) assert.ok(out.plan.written.includes(rel), rel);
+      assert.deepStrictEqual(out.plan.roleAgents, ['copilot', 'gemini']);
+      for (const rel of [...TOOL_PATHS.copilot, ...TOOL_PATHS.gemini]) assert.ok(out.plan.written.includes(rel), rel);
     } finally {
       teardown(dir);
     }
   });
 
-  it('--add-agents twice, or outside update, is rejected without writing', () => {
-    const dir = installed();
-    try {
-      const before = tree(dir);
-      for (const args of [
-        ['update', dir, '--add-agents', '--add-agents'],
-        ['update', dir, '--add-agents=yes'],
-        [dir, '--yes', '--add-agents'],
-        ['audit', dir, '--add-agents'],
-        ['start', '--add-agents'],
-      ]) {
-        const res = cli(args);
-        assert.strictEqual(res.status, 1, `${args.join(' ')}: ${res.out}`);
-        assert.match(res.out, /Unknown input|agent command/, args.join(' '));
-      }
-      assert.deepStrictEqual(tree(dir), before);
-    } finally {
-      teardown(dir);
-    }
-  });
-
-  it('the help text documents --add-agents with an example', () => {
+  it('the help text documents --add-agents <tools|all> with an example', () => {
     const res = cli(['--help']);
-    assert.match(res.out, /--add-agents\s+With update:/);
-    assert.match(res.out, /clckernel update \. --add-agents/);
+    assert.match(res.out, /--add-agents <[^>]*\|all>\s+With update:/);
+    assert.match(res.out, /clckernel update \. --add-agents cursor,codex/);
   });
 });
 
-// ── Item 3: the plan and the JSON ───────────────────────────────────────────
+// ── Item 4: agents.models in .clckernel.yaml ────────────────────────────────
 
-describe('item 3: roleAgents in the plan, the JSON and the next steps', () => {
-  const { planLines, nextStepsLines, updateNextSteps } = require('../src/ui');
-  const plain = (lines) => lines.join('\n').replace(ANSI, '');
+describe('item 4: an optional model per tool (agents.models)', () => {
+  const CONFIG = [
+    'agents:',
+    '  models:',
+    '    cursor: { builder: fast-model-1, explorer: small-model-1 }',
+    '    codex:',
+    '      builder: code-model-2',
+    '',
+  ].join('\n');
 
-  it('roleAgents is available before and installed after, in the --json plan', () => {
-    const dir = installed();
+  it('the file of a configured tool carries the model; the others do not', () => {
+    const dir = installed({ '.clckernel.yaml': CONFIG });
     try {
-      const before = JSON.parse(cli(['update', dir, '--dry-run', '--json']).stdout);
-      assert.strictEqual(before.plan.roleAgents, 'available');
-      assert.strictEqual(JSON.parse(cli(['update', dir, '--add-agents', '--json']).stdout).plan.roleAgents, 'installed');
-      assert.strictEqual(JSON.parse(cli(['update', dir, '--dry-run', '--json']).stdout).plan.roleAgents, 'installed');
+      quietly(() => updateHarness(dir, { addAgents: ['cursor', 'codex', 'gemini'] }));
+      const fields = (tool, role) => parseAgent(tool, fs.readFileSync(path.join(dir, agentFile(tool, role)), 'utf-8')).fields;
+      assert.strictEqual(fields('cursor', 'builder').model, 'fast-model-1');
+      assert.strictEqual(fields('cursor', 'explorer').model, 'small-model-1');
+      assert.strictEqual(fields('cursor', 'explorer').readonly, 'true');
+      assert.strictEqual(fields('codex', 'builder').model, 'code-model-2');
+      assert.match(fs.readFileSync(path.join(dir, agentFile('codex', 'builder')), 'utf-8'), /^model = "code-model-2"$/m);
+      assert.ok(!('model' in fields('codex', 'explorer')));
+      assert.ok(sameAsTemplate(dir, 'codex', agentFile('codex', 'explorer')));
+      for (const role of ROLES) assert.ok(sameAsTemplate(dir, 'gemini', agentFile('gemini', role)));
+      // the body stays the shared one
+      assert.strictEqual(parseAgent('cursor', fs.readFileSync(path.join(dir, agentFile('cursor', 'builder')), 'utf-8')).body,
+        fs.readFileSync(path.join(TEMPLATES, 'builder.md'), 'utf-8'));
     } finally {
       teardown(dir);
     }
   });
 
-  it('the text plan shows them under "Available" with the command, only while not installed', () => {
-    const base = { written: [], unchanged: [], protected: [], moved: [], removed: [], gitignore: [], gitConfig: [] };
-    const available = plain(planLines({ ...base, roleAgents: 'available' }));
-    assert.match(available, /Available[^\n]*role agents/i);
-    assert.match(available, /npx clckernel update --add-agents/);
-    assert.doesNotMatch(plain(planLines({ ...base, roleAgents: 'installed' })), /--add-agents/);
+  it('the registry records what was written: the next update with the same config leaves it unchanged', () => {
+    const dir = installed({ '.clckernel.yaml': CONFIG });
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['cursor'] }));
+      const result = quietly(() => updateHarness(dir));
+      assert.deepStrictEqual(result.plan.protected, []);
+      for (const rel of TOOL_PATHS.cursor) assert.ok(result.plan.unchanged.includes(rel), rel);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a changed or removed model rewrites the kernel copy (not treated as edited)', () => {
+    const dir = installed({ '.clckernel.yaml': CONFIG });
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['cursor'] }));
+      write(dir, '.clckernel.yaml', 'agents:\n  models:\n    cursor: { builder: fast-model-2 }\n');
+      const result = quietly(() => updateHarness(dir));
+      assert.deepStrictEqual(result.plan.protected, []);
+      const fields = (role) => parseAgent('cursor', fs.readFileSync(path.join(dir, agentFile('cursor', role)), 'utf-8')).fields;
+      assert.strictEqual(fields('builder').model, 'fast-model-2');
+      assert.ok(sameAsTemplate(dir, 'cursor', agentFile('cursor', 'explorer')), 'no model: the shipped file');
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a model id that is not a plain word is quoted, so the header stays valid', () => {
+    const dir = installed({ '.clckernel.yaml': 'agents:\n  models:\n    opencode: { builder: "provider/model: v2" }\n' });
+    try {
+      quietly(() => updateHarness(dir, { addAgents: ['opencode'] }));
+      const text = fs.readFileSync(path.join(dir, agentFile('opencode', 'builder')), 'utf-8');
+      assert.match(text, /^model: "provider\/model: v2"$/m);
+      assert.strictEqual(parseAgent('opencode', text).fields.model, 'provider/model: v2');
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  describe('the agents key in tools/_config.js and tools/_config.py', () => {
+    const { validateConfig } = require('../tools/_config.js');
+    const CASES = [
+      {},
+      { agents: { models: { cursor: { builder: 'a-1', explorer: 'b-2' }, opencode: { explorer: 'p/m' } } } },
+      { agents: {} },
+      { agents: { models: null } },
+      { agents: { models: { claude: { builder: 'opus' } } } },
+      { agents: { models: { vim: { builder: 'x' } } } },
+      { agents: { models: { cursor: { reviewer: 'x' } } } },
+      { agents: { models: { cursor: { builder: '' } } } },
+      { agents: { models: { cursor: { builder: 3 } } } },
+      { agents: { models: { cursor: { builder: 'a\nb' } } } },
+      { agents: { models: { cursor: 'x' } } },
+      { agents: { models: [] } },
+      { agents: { roles: {} } },
+      { agents: [] },
+    ];
+    const js = () => CASES.map((raw) => {
+      try {
+        const { config, warnings } = validateConfig(raw, '.clckernel.yaml');
+        return { agents: config.agents, warnings: warnings.length };
+      } catch (err) {
+        return { error: err.key };
+      }
+    });
+
+    it('defaults to no models; valid models are kept; the rest throws with the key', () => {
+      const out = js();
+      assert.deepStrictEqual(out[0], { agents: { models: {} }, warnings: 0 });
+      assert.deepStrictEqual(out[1].agents.models, { cursor: { builder: 'a-1', explorer: 'b-2' }, opencode: { explorer: 'p/m' } });
+      assert.deepStrictEqual(out[2], { agents: { models: {} }, warnings: 0 });
+      assert.deepStrictEqual(out.slice(4).map((o) => o.error), [
+        'agents.models.claude', 'agents.models.vim', 'agents.models.cursor.reviewer', 'agents.models.cursor.builder',
+        'agents.models.cursor.builder', 'agents.models.cursor.builder', 'agents.models.cursor', 'agents.models',
+        'agents.roles', 'agents',
+      ]);
+    });
+
+    it('the Python twin returns the same config and error keys', () => {
+      const res = spawnSync('python3', ['-c', [
+        'import json, sys',
+        `sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'tools'))})`,
+        'import _config',
+        'out = []',
+        'for raw in json.loads(sys.argv[1]):',
+        '    try:',
+        '        config, warnings = _config.validate_config(raw, ".clckernel.yaml")',
+        '        out.append({"agents": config["agents"], "warnings": len(warnings)})',
+        '    except _config.ConfigError as err:',
+        '        out.append({"error": err.key})',
+        'print(json.dumps(out))',
+      ].join('\n'), JSON.stringify(CASES)], { encoding: 'utf-8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.strictEqual(res.status, 0, res.stderr);
+      assert.deepStrictEqual(JSON.parse(res.stdout), js());
+    });
+  });
+});
+
+// ── Item 5: the plan and the JSON ───────────────────────────────────────────
+
+describe('item 5: roleAgents in the plan, the JSON and the next steps', () => {
+  const { planLines, nextStepsLines, updateNextSteps } = require('../src/ui');
+  const plain = (lines) => lines.join('\n').replace(ANSI, '');
+  const base = { written: [], unchanged: [], protected: [], moved: [], removed: [], gitignore: [], gitConfig: [] };
+
+  it('plan.roleAgents is the installed list, in --json', () => {
+    const dir = installed();
+    try {
+      const before = JSON.parse(cli(['update', dir, '--dry-run', '--json']).stdout);
+      assert.strictEqual(before.contract, 'clckernel.update-plan/v1');
+      assert.deepStrictEqual(before.plan.roleAgents, []);
+      assert.deepStrictEqual(before.plan.roleAgentsSkipped, []);
+      assert.deepStrictEqual(JSON.parse(cli(['update', dir, '--add-agents', 'claude', '--json']).stdout).plan.roleAgents, ['claude']);
+      assert.deepStrictEqual(JSON.parse(cli(['update', dir, '--dry-run', '--json']).stdout).plan.roleAgents, ['claude']);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('the text plan shows the command for the tools not installed, and nothing once all are', () => {
+    const none = plain(planLines({ ...base, roleAgents: [] }));
+    assert.match(none, /Available[^\n]*role agents/i);
+    assert.match(none, /npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode\|all>/);
+    const some = plain(planLines({ ...base, roleAgents: ['claude', 'cursor'] }));
+    assert.match(some, /npx clckernel update --add-agents <codex,copilot,gemini,opencode>/);
+    assert.doesNotMatch(plain(planLines({ ...base, roleAgents: TOOLS })), /--add-agents/);
   });
 
   it('a plain update prints the Available line; its next steps stay empty', () => {
@@ -342,19 +716,20 @@ describe('item 3: roleAgents in the plan, the JSON and the next steps', () => {
     try {
       const res = cli(['update', dir]);
       assert.strictEqual(res.status, 0, res.out);
-      assert.match(res.out, /npx clckernel update --add-agents/);
-      assert.deepStrictEqual(updateNextSteps({ protected: [], available: [], whatsNew: [], roleAgents: 'available' }), []);
+      assert.match(res.out, /npx clckernel update --add-agents </);
+      assert.deepStrictEqual(updateNextSteps({ protected: [], available: [], whatsNew: [], roleAgents: [] }), []);
     } finally {
       teardown(dir);
     }
   });
 
-  it('the install next steps offer them (Claude Code only), and stop once installed', () => {
+  it('the install next steps offer the tools not installed, and stop once all are', () => {
     const hook = { file: '.githooks/pre-commit', active: true };
-    const offer = plain(nextStepsLines(hook, { written: [], unchanged: [], roleAgents: 'available' }));
-    assert.match(offer, /Claude Code/);
-    assert.match(offer, /npx clckernel update --add-agents/);
-    assert.doesNotMatch(plain(nextStepsLines(hook, { written: [], unchanged: [], roleAgents: 'installed' })), /--add-agents/);
+    const offer = plain(nextStepsLines(hook, { written: [], unchanged: [], roleAgents: [] }));
+    assert.match(offer, /npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode\|all>/);
+    assert.match(plain(nextStepsLines(hook, { written: [], unchanged: [], roleAgents: ['claude'] })),
+      /--add-agents <codex,copilot,cursor,gemini,opencode>/);
+    assert.doesNotMatch(plain(nextStepsLines(hook, { written: [], unchanged: [], roleAgents: TOOLS })), /--add-agents/);
   });
 
   it('a fresh install does not bring them and offers them in its next steps', () => {
@@ -363,31 +738,34 @@ describe('item 3: roleAgents in the plan, the JSON and the next steps', () => {
       git(dir, 'init', '-q');
       const res = cli([dir, '--yes']);
       assert.strictEqual(res.status, 0, res.out);
-      assert.ok(!fs.existsSync(path.join(dir, '.claude', 'agents')));
+      for (const tool of TOOLS) for (const rel of TOOL_PATHS[tool]) assert.ok(!exists(dir, rel), rel);
       const steps = res.out.slice(res.out.indexOf('Next steps'));
-      assert.match(steps, /npx clckernel update --add-agents/);
+      assert.match(steps, /npx clckernel update --add-agents </);
     } finally {
       teardown(dir);
     }
   });
 });
 
-// ── Item 5: playbooks and docs ──────────────────────────────────────────────
+// ── Item 6: playbooks and docs ──────────────────────────────────────────────
 
-describe('item 5: playbooks and docs', () => {
+describe('item 6: playbooks and docs', () => {
   const SKILL = '.agents/skills/clckernel_cli/reference';
 
   for (const name of ['feature.md', 'fix.md']) {
-    it(`${name}: the SDD contract sections, Claude-Code-only delegation, verification and the closing report`, () => {
+    it(`${name}: a tool -> file table, delegation by name when the running tool has its file, verification`, () => {
       const text = read(`${SKILL}/${name}`);
       assert.ok(text.includes('## Allowed files'), 'asks for ## Allowed files');
       assert.ok(text.includes('## Do not load'), 'asks for ## Do not load');
-      assert.ok(text.includes('.claude/agents/clckernel-builder.md'));
-      assert.ok(text.includes('clckernel-explorer'));
-      // Only Claude Code can dispatch the agents; any other agent keeps the loop.
-      assert.match(text, /If you are Claude Code and `\.claude\/agents\/clckernel-builder\.md` exists/);
-      assert.match(text, /If you are Claude Code and `\.claude\/agents\/clckernel-explorer\.md` exists/);
-      assert.match(text, /any other agent implements the approved SDD itself/i);
+      for (const tool of TOOLS) {
+        assert.ok(text.includes(`\`${TOOL_PATHS[tool][0]}\``), `the table names ${TOOL_PATHS[tool][0]}`);
+      }
+      assert.doesNotMatch(text, /If you are Claude Code/);
+      assert.doesNotMatch(text, /Claude Code only/);
+      assert.match(text, /If the tool running this playbook has its `clckernel-builder` file installed/);
+      assert.match(text, /If the tool running this playbook has its `clckernel-explorer` file installed/);
+      assert.match(text, /by name \(`clckernel-builder`\)/);
+      assert.match(text, /otherwise[^\n]*implement the approved SDD yourself/i);
       assert.match(text, /path of the approved SDD/i);
       assert.match(text, /run the tests and read the diff/i);
       assert.match(text, /BLOCKED/);
@@ -398,27 +776,37 @@ describe('item 5: playbooks and docs', () => {
     });
   }
 
-  it('update.md mentions --add-agents, what it changes, the Claude Code limit and stops', () => {
+  it('update.md: the tools list, what each file guarantees, roleAgents and the stop', () => {
     const text = read(`${SKILL}/update.md`);
-    assert.ok(text.includes('--add-agents'));
-    assert.ok(text.includes('.claude/agents/'));
-    assert.match(text, /only Claude Code/i);
+    assert.match(text, /--add-agents <claude,codex,copilot,cursor,gemini,opencode\|all>/);
+    for (const tool of TOOLS) assert.ok(text.includes(TOOL_PATHS[tool][0].replace(/clckernel-builder.*$/, '')), tool);
     assert.match(text, /roleAgents/);
+    assert.match(text, /read-only only by instruction/i);
+    assert.match(text, /main agent's model/);
+    assert.match(text, /agents\.models/);
     assert.match(text, /STOP/);
   });
 
+  it('AGENTS.md documents the update flag with its tools', () => {
+    // inside a Markdown table the pipe is escaped, as in <a,b\\|all>
+    assert.match(read('AGENTS.md'), /\[--add-agents <tools\\?\|all>\]/);
+  });
+
   const DOCS = [
-    ['README.md', /does not measure/],
-    ['README.es.md', /no (lo )?mide/],
-    ['website/src/pages/docs.astro', /does not measure/],
-    ['website/src/pages/es/docs.astro', /no (lo )?mide/],
+    ['README.md', { notMeasured: /does not measure/, mainModel: /main agent's model/, codex: /read-only only by instruction/i, cursor: /not verified/ }],
+    ['README.es.md', { notMeasured: /no (lo )?mide/, mainModel: /modelo del agente principal/, codex: /solo lectura solo por instrucción/i, cursor: /no (está )?verificado/ }],
+    ['website/src/pages/docs.astro', { notMeasured: /does not measure/, mainModel: /main agent's model/, codex: /read-only only by instruction/i, cursor: /not verified/ }],
+    ['website/src/pages/es/docs.astro', { notMeasured: /no (lo )?mide/, mainModel: /modelo del agente principal/, codex: /solo lectura solo por instrucción/i, cursor: /no (está )?verificado/ }],
   ];
-  for (const [doc, notMeasured] of DOCS) {
-    it(`${doc}: --add-agents, Claude Code only, honest about cost`, () => {
+  for (const [doc, facts] of DOCS) {
+    it(`${doc}: --add-agents <tools|all>, each tool's folder, honest about models, Codex and Cursor`, () => {
       const text = read(doc);
       assert.ok(text.includes('--add-agents'), 'documents --add-agents');
       assert.ok(text.includes('## Allowed files'), 'documents the SDD contract section');
-      assert.match(text, notMeasured);
+      for (const tool of TOOLS) assert.ok(text.includes(TOOL_PATHS[tool][0].replace(/clckernel-builder.*$/, '')), `names ${tool}'s folder`);
+      assert.ok(text.includes('agents.models') || text.includes('agents:'), 'documents agents.models');
+      for (const [fact, re] of Object.entries(facts)) assert.match(text, re, fact);
+      assert.ok(text.includes('.claude/agents/') && text.includes('.cursor/agents/'), 'the Cursor precedence note');
       const lines = text.split('\n').filter((line) => /--add-agents|clckernel-builder|role agents|agentes por rol/i.test(line));
       assert.deepStrictEqual(lines.filter((line) => /\d\s?%/.test(line)), [], 'no percentages next to the role agents');
     });

@@ -72,6 +72,8 @@ const DEFAULTS = {
   ui_reuse: { primitives: ['**/components/ui/**'], severities: {} },
   // sdds/decision-log: check_journal's folder and entry length.
   journal: { dir: 'docs/Journal', max_lines: 80 },
+  // sdds/role-agents-multi: no model per tool unless the project sets agents.models.
+  agents: { models: {} },
 };
 
 // ── 1. Schema ────────────────────────────────────────────────────────────

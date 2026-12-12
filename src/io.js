@@ -50,17 +50,17 @@ function loadKnownHashes() {
 /**
  * Reads the registry in either format.
  * @param {string} root - Project root
- * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string>, kernelVersion: string|null, technologies: string[]|null, extraGuards: string[], agentsSections: object, roleAgents: boolean }}
+ * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string>, kernelVersion: string|null, technologies: string[]|null, extraGuards: string[], agentsSections: object, roleAgents: string[] }}
  */
 function readRegistry(root) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(path.join(root, MANAGED_REGISTRY), 'utf-8'));
   } catch {
-    return { format: 'none', paths: [], hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: false };
+    return { format: 'none', paths: [], hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: [] };
   }
   if (Array.isArray(data)) {
-    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: false };
+    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: [] };
   }
   const files = data && Array.isArray(data.files) ? data.files : [];
   const hashes = new Map();
@@ -78,8 +78,12 @@ function readRegistry(root) {
   if (data && data.agentsSections && typeof data.agentsSections === 'object' && !Array.isArray(data.agentsSections)) {
     for (const [heading, sha] of Object.entries(data.agentsSections)) if (typeof sha === 'string') agentsSections[heading] = sha;
   }
-  // Claude Code role agents opted in with update --add-agents; later runs refresh them.
-  const roleAgents = !!data && data.roleAgents === true;
+  // Role agents opted in with update --add-agents <tools>; later runs refresh them.
+  // `true` was written before the list existed, when only Claude Code had them.
+  const { ROLE_AGENT_TOOLS } = require('./role-agents');
+  let roleAgents = [];
+  if (data && data.roleAgents === true) roleAgents = ['claude'];
+  else if (data && Array.isArray(data.roleAgents)) roleAgents = ROLE_AGENT_TOOLS.filter((tool) => data.roleAgents.includes(tool));
   return { format: 'hashed', paths: [...hashes.keys()], hashes, kernelVersion, technologies, extraGuards, agentsSections, roleAgents };
 }
 
@@ -120,8 +124,8 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     detected: [],
     // paths the config's update.exclude keeps out.
     excluded: [],
-    // Claude Code role agents (.claude/agents/clckernel-*.md): 'installed', or 'available' with update --add-agents.
-    roleAgents: 'available',
+    // tools whose role agents (clckernel-builder, clckernel-explorer) the run leaves installed; update --add-agents adds more.
+    roleAgents: [],
   };
 
   const rel = (abs) => toPosix(path.relative(projectRoot, abs));
@@ -335,9 +339,9 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     note(plan.detected, entry);
   }
 
-  /** Records whether the run leaves the Claude Code role agents installed. */
-  function noteRoleAgents(installed) {
-    plan.roleAgents = installed ? 'installed' : 'available';
+  /** Records the tools whose role agents the run leaves installed. */
+  function noteRoleAgents(tools) {
+    plan.roleAgents = [...tools];
   }
 
   /** Records a role agent the project deleted, which update leaves out. */

@@ -29,7 +29,7 @@ CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-fo
 
 KEYS = [
     "rules", "exclude_paths", "mirrors", "hitl", "update", "tdd", "severities", "guard_exclude",
-    "sql_migrations", "query_efficiency", "mcp_contracts", "ui_reuse", "journal",
+    "sql_migrations", "query_efficiency", "mcp_contracts", "ui_reuse", "journal", "agents",
 ]
 LEVELS = ["error", "warning"]
 # Levels of one rule of a guard (its section's `severities`): 'off' disables the rule.
@@ -64,6 +64,12 @@ GUARD_SECTIONS = {
 
 # Defaults of the journal key (check_journal, `clckernel journal`; twin of JOURNAL_DEFAULTS in _config.js).
 JOURNAL_DEFAULTS = {"dir": "docs/Journal", "max_lines": 80}
+
+# agents.models: the tools whose role agent file can carry a configured model
+# (Claude Code's files keep their own aliases) and the roles of each file
+# (twin of AGENT_MODEL_TOOLS / AGENT_ROLES in _config.js).
+AGENT_MODEL_TOOLS = ["codex", "copilot", "cursor", "gemini", "opencode"]
+AGENT_ROLES = ["builder", "explorer"]
 
 DEPRECATED_KEYS = {
     "active_guards": "guards are chosen by the stack, the registry and `clckernel update --add-guards`",
@@ -101,6 +107,7 @@ def default_config() -> dict:
             for key, spec in GUARD_SECTIONS.items()
         },
         "journal": dict(JOURNAL_DEFAULTS),
+        "agents": {"models": {}},
     }
 
 
@@ -258,6 +265,27 @@ def _validate_journal(raw: dict, file: str, config: dict) -> None:
         config["journal"]["max_lines"] = max_lines
 
 
+def _validate_agents(raw: dict, file: str, config: dict) -> None:
+    """agents: models, a mapping of tool -> {builder, explorer} model ids (each
+    optional, a non-empty single-line string); unknown tools and roles raise
+    (twin of validateAgents in _config.js)."""
+    agents = _section(raw, "agents", ["models"], file)
+    models = _section(agents, "models", AGENT_MODEL_TOOLS, file, "agents.models")
+    for tool, roles in models.items():
+        if roles is None:
+            continue
+        label = f"agents.models.{tool}"
+        value = _section(models, tool, AGENT_ROLES, file, label)
+        out = {}
+        for role, model in value.items():
+            if model is None:
+                continue
+            if not isinstance(model, str) or model.strip() == "" or any(ord(ch) < 32 or ord(ch) == 127 for ch in model):
+                raise ConfigError(f"{label}.{role}", "expected a model id: a non-empty single-line string", file)
+            out[role] = model
+        config["agents"]["models"][tool] = out
+
+
 def validate_config(raw: Any, file: str = CONFIG_NAMES[0]) -> tuple:
     """Validate a parsed config and fill in the defaults: (config, warnings)."""
     if not isinstance(raw, dict):
@@ -317,6 +345,7 @@ def validate_config(raw: Any, file: str = CONFIG_NAMES[0]) -> tuple:
     for key in GUARD_SECTIONS:
         _validate_guard_section(raw, key, file, config)
     _validate_journal(raw, file, config)
+    _validate_agents(raw, file, config)
 
     return config, warnings
 

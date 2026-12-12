@@ -2,11 +2,22 @@
 
 Guide the developer through implementing a new feature strictly governed by the **AI Unified Process (AIUP)**.
 
-> **Role agents (Claude Code only).** `npx clckernel update --add-agents` installs two Claude Code subagents:
-> `clckernel-builder` (implements an approved SDD on a cheaper model) and `clckernel-explorer` (read-only search).
-> Only Claude Code can dispatch them; every other agent (Cursor, Gemini CLI, Codex, Copilot, ...) follows this
-> playbook exactly as before, even when the files exist. The SDD contract sections (`## Allowed files`,
-> `## Do not load`), the closing report and `check_scope` apply to every agent.
+> **Role agents.** `npx clckernel update --add-agents <tools|all>` installs two subagents for each chosen tool:
+> `clckernel-builder` (implements an approved SDD) and `clckernel-explorer` (read-only search). Each tool reads
+> only its own files:
+>
+> | Tool | `clckernel-builder` | `clckernel-explorer` |
+> |---|---|---|
+> | Claude Code | `.claude/agents/clckernel-builder.md` | `.claude/agents/clckernel-explorer.md` |
+> | Cursor | `.cursor/agents/clckernel-builder.md` | `.cursor/agents/clckernel-explorer.md` |
+> | Gemini CLI | `.gemini/agents/clckernel-builder.md` | `.gemini/agents/clckernel-explorer.md` |
+> | Codex | `.codex/agents/clckernel-builder.toml` | `.codex/agents/clckernel-explorer.toml` |
+> | GitHub Copilot | `.github/agents/clckernel-builder.agent.md` | `.github/agents/clckernel-explorer.agent.md` |
+> | OpenCode | `.opencode/agents/clckernel-builder.md` | `.opencode/agents/clckernel-explorer.md` |
+>
+> Only the file of the tool running this playbook counts: a file of another tool does not. Without it, follow
+> this playbook exactly as before. The SDD contract sections (`## Allowed files`, `## Do not load`), the closing
+> report and `check_scope` apply to every agent.
 
 ## Mandatory Execution Protocol
 
@@ -14,7 +25,7 @@ Guide the developer through implementing a new feature strictly governed by the 
 1. Inspect the codebase, existing modules, and architecture layers before writing any code.
 2. Determine affected architectural layers (Domain, Use Cases, Infrastructure, Presentation).
 3. If `docs/Journal/` has entries (`docs/Journal/<YYYY>/<timestamp>-<change>.md`), list the folder of the current year (and the previous one when useful) and read the entries that touch the area: they record why earlier changes were made.
-4. If you are Claude Code and `.claude/agents/clckernel-explorer.md` exists, delegate searches that need many files to the `clckernel-explorer` subagent and work from its `path:line` handoff; any other agent searches itself, as before.
+4. If the tool running this playbook has its `clckernel-explorer` file installed (table above), delegate searches that need many files to it by name (`clckernel-explorer`) and work from its `path:line` handoff; otherwise search yourself, as before.
 
 ### Step 2: Local SDD Specification
 1. Create a local specification file at \`sdds/{name}/spec.md\` (or \`sdds/{name}/01-spec.md\`).
@@ -38,7 +49,7 @@ Guide the developer through implementing a new feature strictly governed by the 
 3. Confirm that the failure message proves the feature is missing or non-functional.
 
 ### Step 5: Clean Implementation (Green Phase)
-1. If you are Claude Code and `.claude/agents/clckernel-builder.md` exists, delegate the implementation to the `clckernel-builder` subagent: pass it the path of the approved SDD (e.g. `sdds/<name>/01-spec.md`), not the conversation. Then verify it yourself: run the tests and read the diff against `## Allowed files`. Any other agent implements the approved SDD itself, as before (items 2-4).
+1. If the tool running this playbook has its `clckernel-builder` file installed (table above), delegate the implementation to it by name (`clckernel-builder`): pass it the path of the approved SDD (e.g. `sdds/<name>/01-spec.md`), not the conversation. Then verify it yourself: run the tests and read the diff against `## Allowed files`. Otherwise implement the approved SDD yourself, as before (items 2-4).
    - BLOCKED, or two failures on the same criterion: take the task over yourself.
    - NEEDS_CONTEXT: answer from the SDD or ask the user, update the SDD, then delegate again.
 2. Implement the minimal clean code necessary to make the failing test pass, touching only the files under `## Allowed files`.

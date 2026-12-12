@@ -97,12 +97,12 @@ function managedToolPaths(toolFiles) {
  * @param {object} io - Active io session
  * @param {string} targetDir - Target project root
  */
-function writeManagedRegistry(io, targetDir, technologies = [], extraGuards = [], agentsSections = {}, roleAgents = false) {
+function writeManagedRegistry(io, targetDir, technologies = [], extraGuards = [], agentsSections = {}, roleAgents = []) {
   const { version } = require('../package.json');
-  // roleAgents is written only once opted in, so other registries keep their bytes.
+  // roleAgents (the tools, sorted) is written only once opted in, so other registries keep their bytes.
   const registry = {
     kernelVersion: version, technologies, extraGuards, agentsSections,
-    ...(roleAgents ? { roleAgents: true } : {}),
+    ...(roleAgents.length > 0 ? { roleAgents } : {}),
     files: io.managedEntries(),
   };
   io.writeFile(path.join(targetDir, MANAGED_REGISTRY), JSON.stringify(registry, null, 2) + '\n');
@@ -956,7 +956,7 @@ When given a command matching \`clckernel <action>\` or \`/clckernel <action>\`,
  * that already read it (update, the CLI) passes `options.projectConfig`.
  * @param {string} targetDir - Project root
  * @param {object|null} configOrNull - Detected stack config
- * @param {{ dryRun?: boolean, knownHashes?: object, addGuards?: string[]|'all', addAgents?: boolean,
+ * @param {{ dryRun?: boolean, knownHashes?: object, addGuards?: string[]|'all', addAgents?: string[],
  *   projectConfig?: { file: string|null, config: object, warnings: string[] } }} [options]
  */
 function generateHarness(targetDir, configOrNull, options = {}) {
@@ -1119,8 +1119,9 @@ ${FIRST_SESSION_SECTION}`;
 
   // Step 4: Install LLM Conversational CLI & Agent Context
   installAgenticCLI(targetDir, projectConfig.config.mirrors.list);
-  // Claude Code role agents: only with update --add-agents, then refreshed by every run.
-  const roleAgents = installRoleAgents(io, targetDir, !!options.addAgents, !!io.registry.roleAgents);
+  // Role agents: only with update --add-agents <tools>, then refreshed by every run.
+  const roleAgents = installRoleAgents(io, options.addAgents || [], io.registry.roleAgents,
+    projectConfig.config.agents.models);
 
   // Step 5: The kernel-owned AGENTS.md sections follow the installed guards on
   // update (an edited one is kept, its proposal goes to AGENTS.md.clckernel-new);
@@ -1135,35 +1136,40 @@ ${FIRST_SESSION_SECTION}`;
   return { installedGuards, hook };
 }
 
-/** Bundled Claude Code role agents and where a project gets them. */
-const ROLE_AGENTS_DIR = path.join(__dirname, '..', 'templates', 'claude-agents');
-const ROLE_AGENTS_REL = '.claude/agents';
-
 /**
- * Installs or refreshes the Claude Code role agents (.claude/agents/clckernel-*.md)
- * as kernel-owned files: an edited one is kept and the new version goes to
- * <file>.clckernel-new. `requested` (update --add-agents) writes every agent;
- * a registry that records roleAgents refreshes only the ones the project kept:
- * one it deleted is its decision, as with a deleted IDE mirror, and is noted as
- * skipped. With none kept, the project has opted out.
+ * Installs or refreshes the role agents (clckernel-builder, clckernel-explorer)
+ * of each tool as kernel-owned files: an edited one is kept and the new version
+ * goes to <file>.clckernel-new. A `requested` tool (update --add-agents) gets
+ * both files; a `recorded` tool (the registry's roleAgents) refreshes only the
+ * files the project kept: one it deleted is its decision, as with a deleted IDE
+ * mirror, and is noted as skipped. A tool with no file kept leaves the list.
+ * A model set in agents.models is written into that tool's file; otherwise the
+ * shipped file (templates/role-agents/<tool>/) is copied as is.
  * @param {object} io - Active io session
- * @param {string} targetDir - Project root
- * @param {boolean} requested - update --add-agents
- * @param {boolean} recorded - The registry records roleAgents
- * @returns {boolean} Whether the run leaves them installed
+ * @param {string[]} requested - Tools of update --add-agents
+ * @param {string[]} recorded - Tools the registry records
+ * @param {object} models - agents.models of .clckernel.yaml
+ * @returns {string[]} The tools the run leaves installed, sorted
  */
-function installRoleAgents(io, targetDir, requested, recorded) {
-  let installed = false;
-  if (requested || recorded) {
-    for (const file of fs.readdirSync(ROLE_AGENTS_DIR).filter((f) => f.endsWith('.md')).sort()) {
-      const rel = `${ROLE_AGENTS_REL}/${file}`;
-      if (!requested && !io.exists(rel)) {
+function installRoleAgents(io, requested, recorded, models = {}) {
+  const { ROLES, ROLE_AGENT_TOOLS, projectPath, templatePath, renderRoleAgent } = require('./role-agents');
+  const installed = [];
+  for (const tool of ROLE_AGENT_TOOLS) {
+    const wanted = requested.includes(tool);
+    if (!wanted && !recorded.includes(tool)) continue;
+    let kept = false;
+    for (const role of ROLES) {
+      const rel = projectPath(tool, role);
+      if (!wanted && !io.exists(rel)) {
         io.noteRoleAgentSkipped(rel);
         continue;
       }
-      io.copyManaged(path.join(ROLE_AGENTS_DIR, file), rel);
-      installed = true;
+      const model = (models[tool] || {})[role];
+      if (model) io.writeManaged(rel, renderRoleAgent(tool, role, model));
+      else io.copyManaged(templatePath(tool, role), rel);
+      kept = true;
     }
+    if (kept) installed.push(tool);
   }
   io.noteRoleAgents(installed);
   return installed;

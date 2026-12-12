@@ -37,6 +37,10 @@
  *   journal           check_journal and `clckernel journal`: dir (the folder of the
  *                     entries, inside the project; default docs/Journal) and
  *                     max_lines (the most lines an entry may have; default 80)
+ *   agents.models     { <tool>: { builder: <id>, explorer: <id> } }: the model
+ *                     `clckernel update` writes into that tool's role agent file
+ *                     (codex, copilot, cursor, gemini, opencode; none = the
+ *                     file sets no model and the tool uses the main agent's)
  *
  * Removed keys (no effect) produce a deprecation warning; unknown top-level
  * keys a warning; an invalid value throws ConfigError naming file and key.
@@ -49,7 +53,7 @@ const { parseYaml, globToRegex } = require('./yaml.js');
 // Lookup order: the canonical name first, then older names kept for compatibility.
 const CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-forge.yml'];
 
-const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities', 'guard_exclude', 'sql_migrations', 'query_efficiency', 'mcp_contracts', 'ui_reuse', 'journal'];
+const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities', 'guard_exclude', 'sql_migrations', 'query_efficiency', 'mcp_contracts', 'ui_reuse', 'journal', 'agents'];
 const LEVELS = ['error', 'warning'];
 /** Levels of one rule of a guard (its section's `severities`): 'off' disables the rule. */
 const RULE_LEVELS = ['error', 'warning', 'off'];
@@ -88,6 +92,13 @@ const GUARD_SECTIONS = {
 
 /** Defaults of the journal key (check_journal, `clckernel journal`). */
 const JOURNAL_DEFAULTS = { dir: 'docs/Journal', max_lines: 80 };
+
+/**
+ * agents.models: the tools whose role agent file can carry a configured model
+ * (Claude Code's files keep their own aliases) and the roles of each file.
+ */
+const AGENT_MODEL_TOOLS = ['codex', 'copilot', 'cursor', 'gemini', 'opencode'];
+const AGENT_ROLES = ['builder', 'explorer'];
 
 /** Keys earlier releases documented that never had an effect, with the reason. */
 const DEPRECATED_KEYS = {
@@ -133,6 +144,7 @@ function defaultConfig() {
       { ...JSON.parse(JSON.stringify(defaults)), severities: { ...rules } },
     ])),
     journal: { ...JOURNAL_DEFAULTS },
+    agents: { models: {} },
   };
 }
 
@@ -265,6 +277,29 @@ function validateJournal(raw, file, config) {
   }
 }
 
+/**
+ * agents: models, a mapping of tool -> { builder, explorer } model ids (each
+ * optional, a non-empty single-line string). Unknown tools and roles throw.
+ */
+function validateAgents(raw, file, config) {
+  const agents = section(raw, 'agents', ['models'], file);
+  const models = section(agents, 'models', AGENT_MODEL_TOOLS, file, 'agents.models');
+  for (const [tool, roles] of Object.entries(models)) {
+    if (roles === undefined || roles === null) continue;
+    const label = `agents.models.${tool}`;
+    const value = section(models, tool, AGENT_ROLES, file, label);
+    const out = {};
+    for (const [role, id] of Object.entries(value)) {
+      if (id === undefined || id === null) continue;
+      if (typeof id !== 'string' || id.trim() === '' || [...id].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) {
+        throw new ConfigError(`${label}.${role}`, 'expected a model id: a non-empty single-line string', file);
+      }
+      out[role] = id;
+    }
+    config.agents.models[tool] = out;
+  }
+}
+
 function checkRegex(item, key, file) {
   try {
     new RegExp(item, 'i');
@@ -333,6 +368,7 @@ function validateConfig(raw, file = CONFIG_NAMES[0]) {
   config.guard_exclude = validateGuardExclude(raw.guard_exclude, file);
   for (const key of Object.keys(GUARD_SECTIONS)) validateGuardSection(raw, key, file, config);
   validateJournal(raw, file, config);
+  validateAgents(raw, file, config);
 
   return { config, warnings };
 }
@@ -414,6 +450,7 @@ module.exports = {
   GUARD_SECTIONS,
   GENERATED_FILES,
   JOURNAL_DEFAULTS,
+  AGENT_MODEL_TOOLS,
   ConfigError,
   defaultConfig,
   validateConfig,
