@@ -20,7 +20,12 @@ class BaseAdapter {
     return false;
   }
 
-  getSafeguards() {
+  /**
+   * The stack's safeguard lines of AGENTS.md section 2.
+   * @param {string} [styling] - The config's (or part's) detected styling
+   * @returns {string[]}
+   */
+  getSafeguards(styling) {
     return [];
   }
 
@@ -85,7 +90,7 @@ Forged by **CLC Kernel: The AI Agent Governance Engine**.
 8. **PR** — Generate PR body.
 
 ## 2. Core AI Safeguards (${this.name})
-${renderSafeguards(this.getSafeguards(), config && config.techTools, null).map(s => `- ${s}`).join('\n')}
+${renderSafeguards(this.getSafeguards(config && config.styling), config && config.techTools, null).map(s => `- ${s}`).join('\n')}
 
 ${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;

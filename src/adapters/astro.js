@@ -1,11 +1,12 @@
 /**
  * CLC Kernel — Astro Stack Adapter
- * Supports Astro components, Tailwind CSS v4, Vitest, A11y, and Storybook/MDX stories.
+ * Supports Astro components, Vitest, A11y, and Storybook/MDX stories.
  */
 
 const fs = require('fs');
 const path = require('path');
 const BaseAdapter = require('./base');
+const { designTokenSafeguard } = require('../tailwind');
 
 class AstroAdapter extends BaseAdapter {
   constructor() {
@@ -25,10 +26,11 @@ class AstroAdapter extends BaseAdapter {
     }
   }
 
-  getSafeguards() {
+  /** @param {string} [styling] - Detected styling; without it no Tailwind is assumed */
+  getSafeguards(styling) {
     return [
       'Astro Component & UI Primitive Reuse protocol (agent-enforced; not checked by a guard)',
-      'Tailwind v4 Semantic Design Token protocol (agent-enforced; not checked by a guard)',
+      designTokenSafeguard(styling, 'Semantic Design Token protocol (agent-enforced; not checked by a guard)'),
       'Accessibility & ARIA Guard (A11y & alt tags)',
       'Responsive Design & Mobile-First Adaptability Guard (breakpoint & touch target audit)',
       'SEO, GEO & Web Performance Guard (single <h1>, GEO meta formats, LCP image priority, target="_blank" rel)',

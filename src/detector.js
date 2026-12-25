@@ -23,6 +23,7 @@ const PythonLibraryAdapter = require('./adapters/python-library');
 const PhpLibraryAdapter = require('./adapters/php-library');
 const RubyLibraryAdapter = require('./adapters/ruby-library');
 const { TechnologyDetector } = require('./technologies/detector');
+const { detectStyling } = require('./tailwind');
 
 /**
  * Root-level detection options from .clckernel.yaml: the configured SQL
@@ -106,7 +107,7 @@ function buildStackConfig(targetDir, adapter) {
   return {
     projectType: adapter.projectType,
     framework: adapter.name,
-    styling: adapter.projectType === 'frontend' ? 'Tailwind CSS v4' : 'N/A',
+    styling: adapter.projectType === 'frontend' ? detectStyling(targetDir) : 'N/A',
     uiLibrary: adapter.projectType === 'frontend' ? 'Component Primitives' : 'N/A',
     testRunner: adapter.testRunner,
     gitHooks,
@@ -418,6 +419,13 @@ function partsTechTools(targetDir, parts) {
   return tools;
 }
 
+/** The styling the frontend parts share, or each one's when they differ. */
+function partsStyling(parts) {
+  const front = parts.filter((p) => p.projectType === 'frontend');
+  const shared = front.every((p) => p.styling === front[0].styling);
+  return shared ? front[0].styling : front.map((p) => `${p.dir}: ${p.styling}`).join(', ');
+}
+
 /**
  * Config of a multi-part repository. `adapter` and `framework` are the first
  * part's, kept for code that reads one stack; `parts` drives provisioning.
@@ -431,24 +439,26 @@ function buildPartsConfig(targetDir, parts) {
   // The first framework part; a library part stands for the repo only when
   // every part is a library.
   const primary = parts.find((p) => !isPartOnly(p.adapter)) || parts[0];
+  const described = parts.map((p) => ({
+    dir: p.dir,
+    adapter: p.adapter,
+    framework: p.adapter.name,
+    projectType: p.adapter.projectType,
+    styling: p.adapter.projectType === 'frontend' ? detectStyling(path.join(targetDir, p.dir), targetDir) : 'N/A',
+    testRunner: p.adapter.testRunner,
+  }));
   return {
     projectType: parts.some((p) => p.dir === '.') ? 'fullstack' : 'monorepo',
     // The primary part's name, like `adapter`: code that reads one
     // framework keeps working; `parts` lists all of them.
     framework: primary.adapter.name,
-    styling: hasFront ? 'Tailwind CSS v4' : 'N/A',
+    styling: hasFront ? partsStyling(described) : 'N/A',
     uiLibrary: hasFront ? 'Component Primitives' : 'N/A',
     testRunner: parts.map((p) => `${p.adapter.testRunner} (${p.dir})`).join(', '),
     gitHooks: fs.existsSync(path.join(targetDir, '.husky')) ? 'husky' : 'githooks',
     orm: 'Framework Native',
     adapter: primary.adapter,
-    parts: parts.map((p) => ({
-      dir: p.dir,
-      adapter: p.adapter,
-      framework: p.adapter.name,
-      projectType: p.adapter.projectType,
-      testRunner: p.adapter.testRunner,
-    })),
+    parts: described,
     techTools: partsTechTools(targetDir, parts),
   };
 }

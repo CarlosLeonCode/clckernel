@@ -48,6 +48,10 @@
  * in their tsc line, which now also needs tsconfig.json (tsc without a
  * project prints its help and exits 1). Config, AGENTS.md and tools/ are
  * byte-identical, and so is every other stack's hook.
+ * Regenerated when Tailwind became detected instead of assumed: the Astro and
+ * Next.js fixtures declare no Tailwind, so their `styling` is "CSS (no
+ * Tailwind detected)" and the Tailwind line of AGENTS.md section 2 is the
+ * design token protocol line. Nothing else changed.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');

@@ -766,7 +766,7 @@ function partsAgentsMd(config, state = null) {
   const rows = config.parts.map(p => `| \`${p.dir}\` | ${p.adapter.name} | ${p.adapter.testRunner} |`).join('\n');
   const covered = new Set();
   const sections = config.parts.map((p, i) => `### 2.${i + 1} Core AI Safeguards — \`${p.dir}\` (${p.adapter.name})
-${stackLines(p.adapter.getSafeguards(), state, covered).map(s => `- ${s}`).join('\n')}`).join('\n\n');
+${stackLines(p.adapter.getSafeguards(p.styling), state, covered).map(s => `- ${s}`).join('\n')}`).join('\n\n');
   const techLines = extraLines(config.techTools, state, covered);
   const techSection = techLines.length === 0 ? '' : `\n\n### 2.${config.parts.length + 1} Technology guards (whole repository)
 ${techLines.map(s => `- ${s}`).join('\n')}`;
@@ -846,7 +846,7 @@ function kernelAgentsSections(config, state = null) {
   const adapter = config.adapter;
   if (!adapter || adapter.projectType === 'agent-os') return [];
   const heading = `## 2. Core AI Safeguards (${adapter.name})`;
-  const lines = renderSafeguards(adapter.getSafeguards(), config.techTools, state).map(s => `- ${s}`).join('\n');
+  const lines = renderSafeguards(adapter.getSafeguards(config.styling), config.techTools, state).map(s => `- ${s}`).join('\n');
   return [{ heading, text: `${heading}\n${lines}\n` }];
 }
 

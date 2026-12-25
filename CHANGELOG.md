@@ -21,6 +21,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reported as *tracked, not ignored*; a directory where only `.gitkeep` is tracked is ignored as before. A line
   already in `.gitignore` is not edited: in a project installed with an earlier version, delete `openspec/*` and
   `!openspec/.gitkeep` (or `sdds/*` and `!sdds/.gitkeep`), or add `!/openspec/*` (`!/sdds/*`) after them.
+- Tailwind is named only when the project declares it (#11). Every Next.js and Astro project was told `Tailwind CSS v4`
+  in the summary and got a Tailwind v4 rule in AGENTS.md, also without Tailwind or on v3. The version now comes from
+  `package.json` (`dependencies` and `devDependencies`: `tailwindcss`, or a `@tailwindcss/*` package); a part of a
+  monorepo uses its own, else the root's. A range without a version (`latest`, `workspace:*`, `catalog:`) names
+  Tailwind without one. Without Tailwind the line asks for the project's design tokens and says no guard checks it.
+  `clckernel update` corrects section 2 of an installed AGENTS.md when it was not edited; an edited one is kept and
+  the corrected document goes to `AGENTS.md.clckernel-new`. A project on v4 sees no change.
 
 ## [2.4.0] - 2026-12-12
 

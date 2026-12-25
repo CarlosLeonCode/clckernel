@@ -1,11 +1,12 @@
 /**
  * CLC Kernel — Next.js Stack Adapter
- * Supports Next.js (App Router / Pages), React Server Components, Tailwind CSS, Vitest / Jest, and A11y.
+ * Supports Next.js (App Router / Pages), React Server Components, Vitest / Jest, and A11y.
  */
 
 const fs = require('fs');
 const path = require('path');
 const BaseAdapter = require('./base');
+const { designTokenSafeguard } = require('../tailwind');
 
 class NextjsAdapter extends BaseAdapter {
   constructor() {
@@ -25,10 +26,11 @@ class NextjsAdapter extends BaseAdapter {
     }
   }
 
-  getSafeguards() {
+  /** @param {string} [styling] - Detected styling; without it no Tailwind is assumed */
+  getSafeguards(styling) {
     return [
       'UI Component Reuse First Guard (components/ui/ & atomic primitives)',
-      'Tailwind v4 Semantic Design Token Guard (bg-primary, text-muted-foreground)',
+      designTokenSafeguard(styling, 'Semantic Design Token Guard (bg-primary, text-muted-foreground)'),
       'Next.js Clean Architecture & Server Components Guard (layout.tsx protection)',
       'Secret & Client Token Exposure Guard',
       'Accessibility & ARIA Guard (A11y & alt tags)',

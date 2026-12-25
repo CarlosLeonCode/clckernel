@@ -259,7 +259,7 @@ describe('autoDetectStack', () => {
       });
       try {
         const config = autoDetectStack(dir);
-        assert.strictEqual(config.styling, 'Tailwind CSS v4');
+        assert.strictEqual(config.styling, 'CSS (no Tailwind detected)');
         assert.strictEqual(config.uiLibrary, 'Component Primitives');
       } finally {
         teardown(dir);
