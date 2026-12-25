@@ -5,7 +5,11 @@
  * @modelcontextprotocol/sdk. A tool registration is a call
  * `<x>.registerTool("name", { inputSchema, ... }, cb)` (the SDK's current API)
  * or the deprecated `<x>.tool("name", [description], [schema], [annotations], cb)`
- * whose first argument is a string literal. Rules, each with its own level
+ * whose first argument is a string literal. `registerTool` belongs to the SDK;
+ * `tool` does not, so a `.tool(...)` call counts only by its last argument, the
+ * SDK's callback: an inline function counts in any file, a literal never does,
+ * and anything else (a name, a member, a call) counts only in a file that
+ * imports from `@modelcontextprotocol/`. Rules, each with its own level
  * (`mcp_contracts.severities` in .clckernel.yaml):
  *   missing_schema the tool declares no input schema (no `inputSchema` in a
  *                  registerTool config object; no schema argument to tool())
@@ -117,6 +121,37 @@ function inputSchemaOf(masked, start, end) {
   return null;
 }
 
+/** An import, type-only import or require of one of the SDK's packages. */
+const MCP_IMPORT = /\b(?:from|import|require)\s*\(?\s*['"`]@modelcontextprotocol\//g;
+const LITERAL = /^(?:['"`[{/]|[-+]?\.?\d|(?:true|false|null)\b)/;
+const FUNCTION = /^(?:async\s+)?function\b/;
+
+/**
+ * What the last argument of a `.tool(...)` call is: 'literal', 'function' (an
+ * inline function or arrow) or 'other'. Parentheses and casts are looked through.
+ */
+function argumentKind(masked, start, end) {
+  const text = masked.slice(start, end).trim();
+  if (LITERAL.test(text)) return 'literal';
+  if (FUNCTION.test(text)) return 'function';
+  if (text.startsWith('(')) {
+    const close = matchingClose(text, 0);
+    if (close > 0 && /^\s*(?:$|as\b|satisfies\b|\.\s*bind\b)/.test(text.slice(close + 1))) return argumentKind(text, 1, close);
+  }
+  const cast = /^<[^()=]*>\s*/.exec(text);
+  if (cast) return argumentKind(text, cast[0].length, text.length);
+  // An arrow outside every bracket; the one of `handler as () => void` is a type.
+  let depth = 0;
+  let head = '';
+  for (let i = 0; i < text.length; i++) {
+    if ('([{'.includes(text[i])) depth++;
+    else if (')]}'.includes(text[i])) depth--;
+    else if (depth === 0 && text.startsWith('=>', i)) return /\b(?:as|satisfies)\b/.test(head) ? 'other' : 'function';
+    else if (depth === 0) head += text[i];
+  }
+  return 'other';
+}
+
 const ZOD_MEMBER = /\b(?:z|zod)\s*\.\s*[\w$]+/;
 
 /**
@@ -151,6 +186,7 @@ function analyzeMcp(source, settings) {
   const { code, masked } = maskJs(source);
   const { bindings, specs } = importsOf(code);
   const modules = settings.contracts_modules;
+  const importsMcp = [...code.matchAll(MCP_IMPORT)].some((m) => masked[m.index] === code[m.index]);
   const findings = [];
   let registrations = 0;
 
@@ -160,6 +196,11 @@ function analyzeMcp(source, settings) {
     if (close < 0) continue;
     const args = splitArgs(masked, open + 1, close);
     if (args.length < 2 || !/^['"`]/.test(masked[args[0].start])) continue;
+    if (match[1] === 'tool') {
+      const callback = args[args.length - 1];
+      const kind = argumentKind(masked, callback.start, callback.end);
+      if (kind === 'literal' || (kind === 'other' && !importsMcp)) continue;
+    }
     registrations++;
     const tool = code.slice(args[0].start + 1, args[0].end - 1);
     const lineNo = lineOf(masked, match.index);

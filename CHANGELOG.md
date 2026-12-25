@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `check_mcp_contracts` no longer takes any `.tool("name", …)` call for an MCP tool registration (#13). In a package
+  that depends on the MCP SDK, a call such as `bin.tool('sips', ['-g', 'all'])` blocked the commit with
+  `missing_schema`. A `.tool(…)` call now counts by its last argument, the SDK's callback: an inline function counts
+  in any file, a literal never does, and anything else (a handler passed by name, `wrap(handler)`) counts only in a
+  file that imports from `@modelcontextprotocol/`. `registerTool` is checked as before. Not seen any more: a handler
+  passed by name on a server received from another file, in a file with no SDK import.
+
 ## [2.4.0] - 2026-12-12
 
 ### Added

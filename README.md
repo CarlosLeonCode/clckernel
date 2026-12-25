@@ -619,12 +619,15 @@ stack-agnostic; listed in the install summary and in AGENTS.md):
   name, `.select()` without arguments.
 - **`check_mcp_contracts`** reads changed JS/TS files of packages that depend on the MCP SDK. A registration is
   `<x>.registerTool("name", { inputSchema, … }, cb)` (the SDK's current API, checked against
-  `@modelcontextprotocol/sdk` 1.32) or the deprecated `<x>.tool("name", …)`. By default it only requires an
-  input schema per tool (`missing_schema`). With `mcp_contracts.contracts_modules` configured, an inline
+  `@modelcontextprotocol/sdk` 1.32) or the deprecated `<x>.tool("name", …, cb)`. Other libraries have a `.tool(…)`
+  too, so that call counts by its last argument: an inline function counts in any file, a literal never does, and
+  anything else (a handler passed by name, `wrap(handler)`) counts only in a file that imports from
+  `@modelcontextprotocol/`. By default it only requires an input schema per tool (`missing_schema`). With `mcp_contracts.contracts_modules` configured, an inline
   schema (`z.object(…)`, `z.*`, a raw shape with zod members) fails (`inline_schema`) and a schema identifier
   not imported from those modules fails (`schema_source`); with `mcp_contracts.forbid_data_clients: true`, a
   file that registers tools and imports a data client (type-only imports included) fails (`data_client`). Not followed: a config object passed as a variable,
-  a schema re-exported through a local module.
+  a schema re-exported through a local module, a `.tool("name", handler)` on a server received from another file
+  (no SDK import in this one).
 
 Not supported: Agent-OS as one part of a monorepo, nested git repositories or submodules, choosing parts by
 hand in the interactive prompt ("Choose another stack" installs a single stack), and Composer path

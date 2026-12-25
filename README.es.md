@@ -624,12 +624,15 @@ del stack; aparece en el resumen de instalación y en AGENTS.md):
   con otro nombre de variable, `.select()` sin argumentos.
 - **`check_mcp_contracts`** lee los archivos JS/TS cambiados de paquetes que dependen del SDK de MCP. Un registro
   es `<x>.registerTool("nombre", { inputSchema, … }, cb)` (la API actual del SDK, verificada contra
-  `@modelcontextprotocol/sdk` 1.32) o el obsoleto `<x>.tool("nombre", …)`. Por defecto solo exige un esquema de
-  entrada por tool (`missing_schema`). Con `mcp_contracts.contracts_modules` configurado, un esquema inline
+  `@modelcontextprotocol/sdk` 1.32) o el obsoleto `<x>.tool("nombre", …, cb)`. Otras librerías también tienen un
+  `.tool(…)`, así que esa llamada cuenta según su último argumento: una función inline cuenta en cualquier archivo,
+  un literal nunca, y cualquier otra cosa (un handler pasado por nombre, `wrap(handler)`) solo en un archivo que
+  importa de `@modelcontextprotocol/`. Por defecto solo exige un esquema de entrada por tool (`missing_schema`). Con `mcp_contracts.contracts_modules` configurado, un esquema inline
   (`z.object(…)`, `z.*`, un shape con miembros zod) falla (`inline_schema`) y un identificador de esquema no
   importado de esos módulos falla (`schema_source`); con `mcp_contracts.forbid_data_clients: true`, un archivo
   que registra tools e importa un cliente de datos (incluidos imports solo de tipos) falla (`data_client`). No sigue: un objeto de configuración pasado
-  como variable, un esquema reexportado por un módulo local.
+  como variable, un esquema reexportado por un módulo local, un `.tool("nombre", handler)` sobre un servidor recibido
+  de otro archivo (sin import del SDK en este).
 
 Fuera de alcance: Agent-OS como parte de un monorepo, repositorios git anidados o submódulos, elegir partes
 manualmente en el prompt interactivo ("Elegir otro stack" instala un solo stack) y los path repositories de

@@ -118,6 +118,80 @@ describe('check_mcp_contracts: data clients in tool files (forbid_data_clients: 
   });
 });
 
+describe('check_mcp_contracts: which .tool(…) calls are registrations', () => {
+  const MCP = { 'package.json': BASE['package.json'] };
+  const IMPORTS = {
+    'a value import': 'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\n',
+    'a type-only import': 'import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\n',
+    'an import without spaces': 'import{McpServer}from"@modelcontextprotocol/sdk/server/mcp.js";\n',
+    'require': 'const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");\n',
+  };
+  const SDK = IMPORTS['a value import'];
+  const found = async (source, committed = MCP) => rules(await run({ 'src/file.ts': source }, committed));
+
+  it('the reported file: a .tool(…) of another library is not a registration', async () => {
+    const source = [
+      'export async function readSize(bin, path) {',
+      "  const out = await bin.tool('sips', ['-g', 'all', path]);",
+      '  return out.stdout;',
+      '}',
+      '',
+    ].join('\n');
+    assert.deepStrictEqual(await found(source), []);
+    assert.deepStrictEqual(await found(SDK + source), [], 'nor in a file that imports the SDK');
+  });
+
+  for (const literal of ["['-g', 'all']", "'text'", '`a ${b}`', '42', '-1', '{ cwd: "." }', '{ run: () => 1 }', 'true', 'false', 'null', '/x/g', "('text')", "['a'] as const"]) {
+    it(`a last argument that is the literal ${literal} is never the callback`, async () => {
+      const source = `export const r = (x, b) => x.tool("t", ${literal});\n`;
+      assert.deepStrictEqual(await found(source), []);
+      assert.deepStrictEqual(await found(SDK + source), []);
+    });
+  }
+
+  for (const fn of [
+    'async () => ({})', '() => ({})', 'extra => ({ extra })', 'async extra => ({ extra })',
+    'function () { return {}; }', 'async function run() { return {}; }', 'function* () {}',
+    'async (): Promise<{ content: string[] }> => ({ content: [] })', '<T>(x: T) => x',
+    '(async () => ({}))', '(async () => ({})) as Handler', 'function () {}.bind(this)',
+  ]) {
+    it(`an inline function (${fn}) is a registration without an SDK import`, async () => {
+      const source = `export const reg = (s) => { s.tool("t", ${fn}) };\n`;
+      assert.deepStrictEqual(await found(source), ['missing_schema']);
+    });
+  }
+
+  for (const [name, head] of Object.entries(IMPORTS)) {
+    it(`a handler passed by name is a registration with ${name}`, async () => {
+      assert.deepStrictEqual(await found(`${head}export const reg = (server) => server.tool("t", handler);\n`), ['missing_schema']);
+    });
+  }
+
+  for (const handler of ['handler', 'handlers.run', 'wrap(async () => ({}))', 'handler as Handler', 'handler as () => void']) {
+    it(`${handler} is a registration only with an SDK import`, async () => {
+      const source = `export const reg = (server) => server.tool("t", ${handler});\n`;
+      assert.deepStrictEqual(await found(source), []);
+      assert.deepStrictEqual(await found(SDK + source), ['missing_schema']);
+    });
+  }
+
+  it('the package name in a comment or a string is not an import', async () => {
+    const source = '// import x from "@modelcontextprotocol/sdk"\nconst s = \'from "@modelcontextprotocol/sdk"\';\nbin.tool("t", handler);\n';
+    assert.deepStrictEqual(await found(source), []);
+  });
+
+  it('registerTool needs no SDK import', async () => {
+    assert.deepStrictEqual(await found('export const reg = (s) => s.registerTool("t", { description: "d" }, handler);\n'), ['missing_schema']);
+  });
+
+  it('data_client follows the same rule', async () => {
+    const forbid = { ...MCP, '.clckernel.yaml': 'mcp_contracts:\n  forbid_data_clients: true\n' };
+    const db = 'import { Pool } from "pg";\n';
+    assert.deepStrictEqual(await found(`${db}bin.tool("sips", ["-g"]);\n`, forbid), []);
+    assert.deepStrictEqual(await found(`${db}export const reg = (s) => s.tool("t", Input.shape, async (): Promise<Map<string, X>> => run());\n`, forbid), ['data_client']);
+  });
+});
+
 describe('check_mcp_contracts: scope', () => {
   it('a package without @modelcontextprotocol/sdk is not checked', async () => {
     const res = await run({ 'src/server.ts': 'server.tool("t", { id: z.string() }, async () => ({}));\n' }, { 'package.json': pkg({ zod: '3' }) });
