@@ -283,8 +283,8 @@ npx clckernel . --yes --dry-run
   *added for newly detected technologies* (`--dry-run`: *would add*). A registry written by an older release
   has no list: that update records the current technologies as the baseline and adds nothing (their guards
   are listed as available, add them with `--add-guards`). A guard you remove stays removed. Support files
-  (`_changes.js/.py`, the config readers `_config.js/.py`, `yaml.js`, `_yaml.py`, the audit orchestrators,
-  `tools/package.json`) follow the installed guards.
+  (`_changes.js/.py`, the config readers `_config.js/.py`, `yaml.js`, `_yaml.py`, the source scanner `_jscode.js`,
+  the audit orchestrators, `tools/package.json`) follow the installed guards.
 - **Mirrors:** a mirror you deleted (e.g. `.cursor/rules/clckernel_context.mdc`) is not recreated; it is
   reported as *not present (skipped)*. A fresh install still creates them all.
 - **AGENTS.md:** the kernel-owned sections are the *Parts* table and *Core AI Safeguards* of a full-stack or
@@ -665,6 +665,11 @@ repositories (PHP parts are found only through workspaces of other tools and the
 - **Technology guards are heuristics on source text**, not parsers: see [Technology guards](#technology-guards)
   for what each one does not see. They are JS guards, so a Python-only stack with Supabase needs Node at
   commit time (it has it: the CLI runs with npx).
+- **The frontend guards look for tags in the text of a file, not in the rendered page.** `check_a11y`,
+  `check_performance` and `check_seo` leave out tags inside comments, strings, templates and regexes, and skip test and
+  generated files. When a file cannot be read that way (for example, an element that never closes), its whole text is
+  checked, so a tag in a comment may be reported. `check_seo` reports more than one `<h1>` in a page file as a warning:
+  it cannot tell the branches of a condition apart.
 - **Windsurf has no default mirror.** List `.windsurfrules` in `mirrors.list` before installing; on an
   existing install `update` does not add mirrors, so create it yourself (`ln -s AGENTS.md .windsurfrules`).
 - **External linters and test runners run only when available.** The hook runs each one (tsc, ruff, pytest,

@@ -155,7 +155,7 @@ agents:
 2. check_architecture   -> Aislamiento de capas Clean (Dominio -> Caso de Uso -> Infra)
 3. check_db_efficiency  -> Heurística N+1: marca llamadas tipo ORM dentro de bucles (Python AST)
 4. check_responsive     -> Auditoría mobile-first CSS y áreas táctiles de 44x44px
-5. check_seo            -> Valida Core Web Vitals y etiquetas OpenGraph
+5. check_seo            -> Varios <h1> en una página (advertencia), formatos GEO, prioridad de la imagen hero, rel de _blank
 6. check_migrations     -> Reversibilidad de migraciones: upgrade/downgrade y operaciones destructivas (Alembic)
 7. docker_guard         -> Exige contenedores rootless y bloquea secretos en ENV
 8. Protocolo de alcance -> Lo aplica el agente; ningún guard lo verifica (check_scope no se instala)

@@ -2,12 +2,16 @@
 /**
  * Performance & Next/Image Guard
  * Checks next/image usage, detects raw <img> tags, and validates dynamic import patterns.
+ * An <img> inside a comment, a string, a template or a regex literal is not a
+ * tag (maskTags, _jscode.js); test and generated files are skipped (a test may
+ * mock next/image with a plain <img>).
  * Self-contained: uses only Node.js built-ins.
  *
  * @param {string} targetDir - Directory to scan (defaults to cwd)
  * @returns {{ exitCode: number, skipped: boolean, name: string, data: object }}
  */
 const { changedFiles, readFile, listFiles, nearestPackageDeps } = require('./_changes');
+const { maskTags, isTestOrGenerated } = require('./_jscode');
 
 /** True when the package.json text (as of the snapshot) depends on next. */
 function dependsOnNext(pkgRaw) {
@@ -43,7 +47,8 @@ const check = async function checkPerformance(targetDir) {
   const dir = targetDir || process.cwd();
 
   // The snapshot being verified: the index, or HEAD when nothing is staged.
-  const { mode, files } = changedFiles(dir, { extensions: ['.tsx', '.jsx', '.ts', '.js'] });
+  const { mode, files: changed } = changedFiles(dir, { extensions: ['.tsx', '.jsx', '.ts', '.js'] });
+  const files = changed.filter(f => !isTestOrGenerated(f));
 
   // Each changed file belongs to the project of its nearest package.json (a
   // monorepo part's own, else the root's), as of the same snapshot: only
@@ -61,7 +66,7 @@ const check = async function checkPerformance(targetDir) {
     return { exitCode: 0, skipped: true, name: 'check_performance', data: { violations: {}, message: 'No git diff available' } };
   }
 
-  if (!files || files.length === 0) {
+  if (files.length === 0) {
     return { exitCode: 0, skipped: false, name: 'check_performance', data: { violations: {}, message: 'No files changed' } };
   }
 
@@ -74,17 +79,13 @@ const check = async function checkPerformance(targetDir) {
     const fileViolations = [];
 
     // Check: raw <img> tags (should use next/image)
-    const imgMatches = content.match(/<img\b[^>]*>/gi) || [];
+    const imgMatches = maskTags(content).match(/<img\b[^>]*>/gi) || [];
     if (imgMatches.length > 0) {
-      // Exclude commented-out images
-      const activeImgs = imgMatches.filter(m => !/^\s*\/\//.test(m));
-      if (activeImgs.length > 0) {
-        fileViolations.push({
-          lineNo: 0,
-          rule: 'raw-img',
-          message: `${activeImgs.length} raw <img> tag(s) — use next/image for optimization`,
-        });
-      }
+      fileViolations.push({
+        lineNo: 0,
+        rule: 'raw-img',
+        message: `${imgMatches.length} raw <img> tag(s) — use next/image for optimization`,
+      });
     }
 
     // Check: large inline data URIs in src attributes

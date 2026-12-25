@@ -280,8 +280,8 @@ npx clckernel . --yes --dry-run
   también uno que tu stack no instala (p. ej. `check_api_contracts`, `check_storybook`, `check_scope`):
   update avisa que no es parte del stack detectado, lo registra en el registro (`extraGuards`) y lo actualiza
   como a los demás. Un nombre fuera del catálogo (o una CLI externa) falla con exit 1 y no escribe nada. Los
-  archivos de soporte (`_changes.js/.py`, los lectores de config `_config.js/.py`, `yaml.js`, `_yaml.py`, los
-  orquestadores de audit, `tools/package.json`) siguen a los guards instalados.
+  archivos de soporte (`_changes.js/.py`, los lectores de config `_config.js/.py`, `yaml.js`, `_yaml.py`, el
+  escáner de código `_jscode.js`, los orquestadores de audit, `tools/package.json`) siguen a los guards instalados.
 - **Tecnologías detectadas desde la última corrida:** la única excepción. El registro guarda las
   tecnologías detectadas en install/update (`technologies`); una que apareció después (un `Dockerfile`, un
   `supabase/config.toml`, un cliente de datos o el SDK de MCP en un `package.json`) trae su guard, listado como
@@ -672,6 +672,11 @@ convencionales).
 - **Los guards de tecnologías son heurísticas sobre el texto**, no parsers: ver
   [Guards de tecnologías](#guards-de-tecnologias) para lo que cada uno no ve. Son guards JS, así que un stack
   solo Python con Supabase necesita Node al hacer commit (lo tiene: la CLI corre con npx).
+- **Los guards de frontend buscan etiquetas en el texto del archivo, no en la página renderizada.** `check_a11y`,
+  `check_performance` y `check_seo` dejan fuera las etiquetas dentro de comentarios, strings, templates y regex, y omiten
+  los archivos de test y generados. Cuando un archivo no se puede leer así (por ejemplo, un elemento que nunca se
+  cierra), se revisa todo su texto, así que puede reportarse una etiqueta de un comentario. `check_seo` reporta más de
+  un `<h1>` en un archivo de página como advertencia: no distingue las ramas de una condición.
 - **Windsurf no tiene mirror por defecto.** Incluye `.windsurfrules` en `mirrors.list` antes de instalar; en una
   instalación existente `update` no agrega mirrors, así que créalo tú (`ln -s AGENTS.md .windsurfrules`).
 - **Los linters y test runners externos solo corren cuando están disponibles.** El hook ejecuta cada uno (tsc,

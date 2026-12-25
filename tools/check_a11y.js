@@ -2,53 +2,16 @@
 /**
  * Accessibility & ARIA Guard
  * Scans changed .tsx/.jsx files for missing alt tags, aria-labels,
- * and semantic HTML violations.
+ * and semantic HTML violations. A tag inside a comment, a string, a template
+ * or a regex literal is not a tag (maskTags, _jscode.js); test and generated
+ * files are skipped.
  * Self-contained: uses only Node.js built-ins.
  *
  * @param {string} targetDir - Directory to scan (defaults to cwd)
  * @returns {{ exitCode: number, skipped: boolean, name: string, data: object }}
  */
 const { changedFiles, readFile } = require('./_changes');
-
-/**
- * Opening tags of a JSX/HTML source, read whole: attributes may span several
- * lines, and a '>' inside {...} expressions or quotes (e.g. an arrow function
- * in onChange) does not end the tag. Each tag reports the line it starts on.
- * @returns {Array<{name: string, attrs: string, start: number, end: number, line: number}>}
- */
-function openingTags(content) {
-  const tags = [];
-  const open = /<([A-Za-z][\w.:-]*)/g;
-  let match;
-  while ((match = open.exec(content)) !== null) {
-    let i = open.lastIndex;
-    let depth = 0;
-    let quote = null;
-    for (; i < content.length; i++) {
-      const c = content[i];
-      if (quote) {
-        if (c === quote && content[i - 1] !== '\\') quote = null;
-      } else if (c === '"' || c === "'" || c === '`') {
-        quote = c;
-      } else if (c === '{') {
-        depth += 1;
-      } else if (c === '}') {
-        depth -= 1;
-      } else if (c === '>' && depth <= 0) {
-        break;
-      }
-    }
-    if (i >= content.length) continue; // unterminated: not a tag
-    tags.push({
-      name: match[1],
-      attrs: content.slice(open.lastIndex, i),
-      start: match.index,
-      end: i + 1,
-      line: content.slice(0, match.index).split('\n').length,
-    });
-  }
-  return tags;
-}
+const { maskTags, openingTags, isTestOrGenerated } = require('./_jscode');
 
 /** Value of a static attribute: name="v", name='v' or name={"v"}; null otherwise. */
 function attrValue(attrs, name) {
@@ -119,20 +82,22 @@ const check = async function checkA11y(targetDir) {
   const dir = targetDir || process.cwd();
 
   // The snapshot being verified: the index, or HEAD when nothing is staged.
-  const { mode, files } = changedFiles(dir, { extensions: ['.tsx', '.jsx'] });
+  const { mode, files: changed } = changedFiles(dir, { extensions: ['.tsx', '.jsx'] });
   if (mode === null) {
     return { exitCode: 0, skipped: true, name: 'check_a11y', data: { violations: {}, message: 'No git diff available' } };
   }
 
-  if (!files || files.length === 0) {
+  const files = changed.filter((f) => !isTestOrGenerated(f));
+  if (files.length === 0) {
     return { exitCode: 0, skipped: false, name: 'check_a11y', data: { violations: {}, message: 'No frontend files changed' } };
   }
 
   const violations = {};
 
   for (const file of files) {
-    const content = readFile(dir, file, mode);
-    if (content === null) continue;
+    const source = readFile(dir, file, mode);
+    if (source === null) continue;
+    const content = maskTags(source);
 
     const fileViolations = [];
     const tags = openingTags(content);

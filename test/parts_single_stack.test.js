@@ -52,6 +52,10 @@
  * Next.js fixtures declare no Tailwind, so their `styling` is "CSS (no
  * Tailwind detected)" and the Tailwind line of AGENTS.md section 2 is the
  * design token protocol line. Nothing else changed.
+ * Regenerated when check_a11y, check_performance and check_seo started to read
+ * tags through the scanner in _jscode.js: that file joins the tools/ of the
+ * three frontend fixtures (Astro, Next.js, Next.js with plain packages).
+ * Config, AGENTS.md, hooks and every other stack are byte-identical.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');

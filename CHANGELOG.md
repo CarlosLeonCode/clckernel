@@ -28,6 +28,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Tailwind without one. Without Tailwind the line asks for the project's design tokens and says no guard checks it.
   `clckernel update` corrects section 2 of an installed AGENTS.md when it was not edited; an edited one is kept and
   the corrected document goes to `AGENTS.md.clckernel-new`. A project on v4 sees no change.
+- `check_a11y`, `check_performance` and `check_seo` no longer report a tag that is only text (#12): `/<img[^>]*>/` in a
+  test or `<h1>` in a JSDoc comment blocked the commit. Tags inside comments and inside string, template and regex
+  literals are left out by a scanner that knows JSX (`maskTags` in `tools/_jscode.js`), so an apostrophe, a `//` or a
+  `</` in JSX text does not hide the tags after it. A file the scanner cannot read is checked as before. Also:
+  - the three guards skip test and generated files, as the other JS guards do (a test may mock `next/image` with an
+    `<img>`);
+  - more than one `<h1>` is now a warning that does not block the commit, since the guard cannot tell the branches of a
+    condition apart (`severities: { check_seo: error }` makes it block). Only page files count: `page`, `layout`, `index`
+    and `document` under an `app/` or `pages/` directory, `App.*`, and those names in `.html`; `homepage.tsx` or
+    `src/components/index.tsx` no longer do;
+  - install and update write `tools/_jscode.js` next to these guards.
 
 ## [2.4.0] - 2026-12-12
 

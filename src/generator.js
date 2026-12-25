@@ -609,11 +609,14 @@ function installToolsFromManifest(targetDir, manifest, config) {
 }
 
 /**
- * Sibling modules a guard requires beyond the snapshot helpers: the JS source scanner of the JS/TS code guards.
+ * Sibling modules a guard requires beyond the snapshot helpers: the JS/JSX source scanner of the guards that read code or tags.
  */
 const GUARD_HELPERS = {
   'check_query_efficiency.js': ['_jscode.js'],
   'check_mcp_contracts.js': ['_jscode.js'],
+  'check_a11y.js': ['_jscode.js'],
+  'check_performance.js': ['_jscode.js'],
+  'check_seo.js': ['_jscode.js'],
 };
 
 /**
@@ -738,6 +741,7 @@ function installFallbackTools(targetDir, projectType, keep = () => true) {
     written.push(...installYamlModule(targetDir));
   }
   written.push(...installSnapshotHelpers(targetDir, fallbackFiles));
+  written.push(...installGuardHelpers(targetDir, fallbackFiles));
   written.push(...installModuleTypeMarker(targetDir, written));
   return { installed: [...installed], written };
 }
