@@ -457,7 +457,7 @@ async function runCli() {
     if (plan) printPlan(plan, { dryRun: true });
     return;
   }
-  printSuccess(targetDir, hook, finalConfig, installedGuards);
+  printSuccess(targetDir, hook, finalConfig, installedGuards, plan);
   if (plan) printPlan(plan);
   // what to do next, true to this install.
   const { nextStepsLines } = require('./ui');

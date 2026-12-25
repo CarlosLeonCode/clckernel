@@ -6,6 +6,7 @@
 
 const path = require('path');
 const { currentIO } = require('../io');
+const { provideAgentsMd } = require('../agents-md');
 const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('../onboarding');
 const { renderSafeguards } = require('../safeguards');
 
@@ -94,14 +95,8 @@ ${renderSafeguards(this.getSafeguards(config && config.styling), config && confi
 
 ${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
-    // Guard: never overwrite a project-customized AGENTS.md.
-    if (skipAgentsMd) {
-      return;
-    }
-    const agentsPath = path.join(targetDir, 'AGENTS.md');
-    if (!io.exists(agentsPath)) {
-      io.writeFile(agentsPath, agentsContent);
-    }
+    // A project's own AGENTS.md is never overwritten.
+    if (!skipAgentsMd) provideAgentsMd(io, targetDir, agentsContent);
   }
 }
 

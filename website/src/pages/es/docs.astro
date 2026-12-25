@@ -24,7 +24,7 @@ $ npx clckernel . --yes    # no interactivo (--dry-run muestra el plan sin escri
       {
         id: "after-install",
         title: "Qué Ocurre Después de Instalar",
-        desc: "Una instalación real (no --dry-run) termina con un bloque Next steps (en inglés) construido a partir de lo instalado. Cuando el hook no está activo (sin repositorio git, en un subdirectorio, o con core.hooksPath controlado por otro gestor de hooks), el paso 1 imprime primero el comando que lo activa. El paso 2 lista solo los mirrors que esta ejecución escribió. Cada AGENTS.md generado termina con una sección 'First session after install', que todos los agentes leen a través de su mirror (Claude Code, Gemini, Cursor, Copilot, Antigravity; Windsurf cuando .windsurfrules está en mirrors.list) o directamente. Mientras exista tools/.clckernel-managed.json y no exista .clckernel.yaml, el agente atiende primero el pedido del usuario; si no hay pedido, explica qué se instaló y hace UNA pregunta: ejecutar start o mantener los valores por defecto. Mantenerlos escribe un .clckernel.yaml con solo un comentario, así la pregunta no se repite. update solo reescribe las secciones de salvaguardas que no editaste de un AGENTS.md existente, así que los proyectos instalados antes no reciben esta sección.",
+        desc: "Una instalación real (no --dry-run) termina con un bloque Next steps (en inglés) construido a partir de lo instalado. Cuando el hook no está activo (sin repositorio git, en un subdirectorio, o con core.hooksPath controlado por otro gestor de hooks), el paso 1 imprime primero el comando que lo activa. Cuando el proyecto ya tenía su propio AGENTS.md sin las reglas del kernel, se conserva y un primer paso indica que AGENTS.md.clckernel-new contiene las reglas seguidas de su texto. El paso 2 lista solo los mirrors que esta ejecución escribió. Cada AGENTS.md generado termina con una sección 'First session after install', que todos los agentes leen a través de su mirror (Claude Code, Gemini, Cursor, Copilot, Antigravity; Windsurf cuando .windsurfrules está en mirrors.list) o directamente. Mientras exista tools/.clckernel-managed.json y no exista .clckernel.yaml, el agente atiende primero el pedido del usuario; si no hay pedido, explica qué se instaló y hace UNA pregunta: ejecutar start o mantener los valores por defecto. Mantenerlos escribe un .clckernel.yaml con solo un comentario, así la pregunta no se repite. update solo reescribe las secciones de salvaguardas que no editaste de un AGENTS.md existente, así que los proyectos instalados antes no reciben esta sección.",
         code: `$ npx clckernel . --yes
 ...
 Next steps
@@ -42,7 +42,7 @@ Next steps
       {
         id: "doctor",
         title: "Diagnóstico de Salud (Doctor)",
-        desc: "Verifica AGENTS.md, sdds/, docs/Journal/, tools/, el hook de pre-commit, que cada guard tools/check_* cargue (JS) o se analice sin errores (Python) y los imports de los orquestadores.",
+        desc: "Verifica AGENTS.md, sdds/, docs/Journal/, tools/, el hook de pre-commit, que cada guard tools/check_* cargue (JS) o se analice sin errores (Python) y los imports de los orquestadores. Un AGENTS.md sin las reglas del kernel es un [WARN], no un fallo.",
         code: `$ npx clckernel doctor
 
   ✔ [PASS] AGENTS.md law document

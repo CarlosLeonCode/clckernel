@@ -159,8 +159,9 @@ function partLines(config) {
  *   and whether git runs it
  * @param {object} config - Final project config
  * @param {string[]} [installedGuards] - Guards actually copied into tools/
+ * @param {object} [plan] - io.plan()
  */
-function printSuccess(targetDir, hook, config, installedGuards = []) {
+function printSuccess(targetDir, hook, config, installedGuards = [], plan = {}) {
   const hookDesc = !hook
     ? `${colors.amber}no hook written${colors.reset}`
     : hook.active
@@ -170,10 +171,15 @@ function printSuccess(targetDir, hook, config, installedGuards = []) {
     ? `${colors.emerald}${installedGuards.length} guard(s): ${installedGuards.join(', ')}${colors.reset}`
     : `${colors.amber}no guards installed${colors.reset}`;
 
+  const proposal = agentsProposal(plan);
+  const rulesMissing = plan.agentsRules === 'missing';
+  const rulesDesc = proposal ? `están en ${proposal.newPath}` : 'excluido por update.exclude';
+
   const summary = [
     `🔨 ${colors.bold}Proyecto Inicializado:${colors.reset} ${colors.cyan}${targetDir}${colors.reset}`,
     `🛡️  ${colors.bold}Salvaguardas:${colors.reset} ${guardsDesc}`,
-    `📝 ${colors.bold}Leyes & SDD:${colors.reset} AGENTS.md, sdds/, docs/Journal/ precargados`,
+    `📝 ${colors.bold}Leyes & SDD:${colors.reset} ${rulesMissing ? '' : 'AGENTS.md, '}sdds/, docs/Journal/ precargados`,
+    ...(rulesMissing ? [`   ${colors.amber}AGENTS.md sin las reglas del kernel: ${rulesDesc}${colors.reset}`] : []),
     `🔒 ${colors.bold}Git Hooks:${colors.reset} ${hookDesc}`,
     ...(partLines(config).length > 0 ? [`🧩 ${colors.bold}Partes:${colors.reset}`] : []),
     ...partLines(config).map((line) => `   • ${line}`)
@@ -294,10 +300,22 @@ function harnessNames(plan) {
 }
 
 /**
+ * The protected entry of an AGENTS.md without kernel rules (src/agents-md.js),
+ * or null when it has them or update.exclude leaves it out.
+ * @param {object} plan - io.plan()
+ * @returns {{ path: string, newPath: string }|null}
+ */
+function agentsProposal(plan) {
+  if (plan.agentsRules !== 'missing') return null;
+  return plan.protected.find((entry) => entry.path === 'AGENTS.md') || null;
+}
+
+/**
  * "Next steps" after a real install, true to what was
  * installed: the hook file and whether git runs it (or the command that
- * activates it), the harness mirrors written and the parts. English, like
- * the plan listing.
+ * activates it), the harness mirrors written and the parts. When the
+ * project's AGENTS.md was kept without the kernel rules, the first step says
+ * where they are. English, like the plan listing.
  * @param {{ file: string, active: boolean, activate?: string|null }|undefined} hook
  * @param {object} plan - io.plan()
  * @param {object} [config] - Final project config
@@ -307,29 +325,38 @@ function nextStepsLines(hook, plan, config = {}) {
   const c = colors;
   const cmd = (text) => `${c.cyan}${text}${c.reset}`;
   const lines = [`${c.bold}Next steps${c.reset}`];
+  const rulesMissing = !!plan && plan.agentsRules === 'missing';
+  const proposal = agentsProposal(plan || {});
+  let n = 0;
+  if (proposal) {
+    lines.push(`  ${n += 1}. AGENTS.md has no kernel rules: it is your own file, so it was left as it is.`);
+    lines.push(`     ${proposal.newPath} holds the rules followed by your text. Review it and replace AGENTS.md with it;`);
+    lines.push('     until then your AI agent does not read the rules.');
+  }
   const commit = cmd('git add -A && git commit -m "chore: install clckernel"');
   const parts = Array.isArray(config.parts) && config.parts.length > 0
     ? `     The hook runs the checks of every part (${config.parts.map((p) => p.dir).join(', ')}) from the repository root.`
     : null;
   if (hook && hook.active) {
-    lines.push(`  1. Review and commit the harness: ${commit}`);
+    lines.push(`  ${n += 1}. Review and commit the harness: ${commit}`);
     lines.push(`     The pre-commit hook (${hook.file}) runs on this commit.`);
   } else if (hook) {
-    lines.push(`  1. The pre-commit hook (${hook.file}) is not active yet. Activate it: ${cmd(hook.activate || 'git config core.hooksPath .githooks')}`);
+    lines.push(`  ${n += 1}. The pre-commit hook (${hook.file}) is not active yet. Activate it: ${cmd(hook.activate || 'git config core.hooksPath .githooks')}`);
     lines.push(`     Then review and commit the harness: ${commit}`);
   } else {
-    lines.push(`  1. Review and commit the harness: ${commit} (no pre-commit hook was written)`);
+    lines.push(`  ${n += 1}. Review and commit the harness: ${commit} (no pre-commit hook was written)`);
   }
   if (hook && parts) lines.push(parts);
   const harnesses = harnessNames(plan || {});
   const agents = harnesses.length > 0
     ? `AGENTS.md mirrors written for: ${harnesses.join(', ')}.`
     : 'No AGENTS.md mirrors written: use an agent that reads AGENTS.md itself.';
-  lines.push(`  2. Open your AI agent and ask it to run ${cmd('clckernel start')} to tailor the rules (.clckernel.yaml),`);
-  lines.push('     or just start working: it follows AGENTS.md.');
+  lines.push(`  ${n += 1}. Open your AI agent and ask it to run ${cmd('clckernel start')} to tailor the rules (.clckernel.yaml)${rulesMissing ? '.' : ','}`);
+  if (!rulesMissing) lines.push('     or just start working: it follows AGENTS.md.');
+  else if (!proposal) lines.push('     AGENTS.md has no kernel rules (update.exclude leaves it out).');
   lines.push(`     ${agents}`);
-  lines.push(`  3. Run ${cmd('npx clckernel audit')} anytime to see every guard's result.`);
-  lines.push('  4. Project-specific checks go in tools/guards/ (the hook and the audit run them).');
+  lines.push(`  ${n += 1}. Run ${cmd('npx clckernel audit')} anytime to see every guard's result.`);
+  lines.push(`  ${n += 1}. Project-specific checks go in tools/guards/ (the hook and the audit run them).`);
   // tools/ is CommonJS whatever the project's "type".
   const paths = [...(plan && plan.written) || [], ...(plan && plan.unchanged) || []];
   if (paths.includes('tools/package.json')) lines.push('     tools/ is CommonJS (tools/package.json).');
@@ -338,11 +365,11 @@ function nextStepsLines(hook, plan, config = {}) {
     lines.push('     Kernel files in tools/ carry file-level lint pragmas (eslint-disable, ruff: noqa, ...):');
     lines.push('     your linter config needs no tools/ ignore and keeps checking tools/guards/.');
   }
-  lines.push(`  5. Later, preview kernel updates with ${cmd('npx clckernel update --dry-run')}.`);
+  lines.push(`  ${n += 1}. Later, preview kernel updates with ${cmd('npx clckernel update --dry-run')}.`);
   // Role agents are opt-in, per tool.
   const agentsCommand = addAgentsCommand(plan && plan.roleAgents);
   if (agentsCommand) {
-    lines.push('  6. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:');
+    lines.push(`  ${n += 1}. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:`);
     lines.push(`     ${cmd(agentsCommand)}`);
   }
   return lines;

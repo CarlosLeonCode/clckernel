@@ -7,7 +7,7 @@ Use this playbook when the user wants to update an existing project to the lates
 1. **NEVER DELETE OR OVERWRITE `sdds/`:** All local specifications (`sdds/*/spec.md`, `plan.md`) must stay 100% intact.
 2. **NEVER TOUCH PROJECT GUARDS:** Scripts under `tools/guards/` and unmanaged guard files at the top of `tools/` are preserved without alteration. A kernel guard the new release no longer ships stays where it is and keeps running as a project guard; nothing is moved or deleted.
 3. **NEVER OVERWRITE CONFIGURATION:** Existing `.clckernel.yaml` settings (or a config under an older name) remain intact.
-4. **NEVER OVERWRITE EDITED KERNEL FILES:** A kernel file the project edited is kept; the new version is written next to it as `<file>.clckernel-new`. The same holds for the kernel-owned sections of `AGENTS.md` (*Parts*, *Core AI Safeguards*): an edited section keeps `AGENTS.md` as it is, and the refreshed file is written as `AGENTS.md.clckernel-new` for the user to merge.
+4. **NEVER OVERWRITE EDITED KERNEL FILES:** A kernel file the project edited is kept; the new version is written next to it as `<file>.clckernel-new`. The same holds for the kernel-owned sections of `AGENTS.md` (*Parts*, *Core AI Safeguards*): an edited section keeps `AGENTS.md` as it is, and the refreshed file is written as `AGENTS.md.clckernel-new` for the user to merge. An `AGENTS.md` the project wrote without the kernel rules is kept too; there the copy holds the rules followed by the project's text.
 5. **NEVER MODIFY APPLICATION CODE:** Source files, domain layers, and application tests are never touched.
 
 ## Update Sequence
@@ -20,6 +20,8 @@ Use this playbook when the user wants to update an existing project to the lates
    - say whether it blocks commits (`blocking`, the catalog default; the project's `severities` can change it);
    - check the project against `adopt` (does it have the files or dependencies the guard reads?) and say what you found;
    - recommend adopting it or not, and why. An entry with `installed: true` is already in the project: only report it.
+
+   When `plan.agentsRules` is `missing`, say that the project's `AGENTS.md` has no kernel rules, so agents do not read them. After the update, show `AGENTS.md.clckernel-new` and replace `AGENTS.md` with it only if the user approves; to keep only their document and stop the notice, `update.exclude: [AGENTS.md]`.
 
    `whatsNew` is empty when the project already runs the current version or its registry has no `kernelVersion`.
 4. When `plan.roleAgents` (the tools whose role agents are installed) does not list every tool, mention the role agents once and explain what `--add-agents <claude,codex,copilot,cursor,gemini,opencode|all>` changes:

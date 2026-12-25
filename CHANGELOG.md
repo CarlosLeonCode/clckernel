@@ -39,6 +39,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     and `document` under an `app/` or `pages/` directory, `App.*`, and those names in `.html`; `homepage.tsx` or
     `src/components/index.tsx` no longer do;
   - install and update write `tools/_jscode.js` next to these guards.
+- Install and update say when an existing `AGENTS.md` has no kernel rules, and offer them (#9). The file was left as it
+  is without a word, while the summary listed `AGENTS.md` as ready and Next steps said the agent follows it. Now:
+  - a file that only holds the blocks Next.js generates (`<!-- BEGIN:nextjs-… -->`) gets the rules before them; the
+    blocks stay byte for byte, so Next.js can still replace its own;
+  - a file the project wrote is kept as it is, and the rules followed by its text go to `AGENTS.md.clckernel-new`. The
+    summary, the first Next step and `plan.agentsRules` (`present` or `missing`, also in `update --json`) say so. A
+    document that has the rules, rewritten or not, is left alone; `update.exclude: [AGENTS.md]` turns the offer off;
+  - `clckernel doctor` shows a `[WARN]` for an `AGENTS.md` without the rules. It does not count as a failure.
 
 ## [2.4.0] - 2026-12-12
 

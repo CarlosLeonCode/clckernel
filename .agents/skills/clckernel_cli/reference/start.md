@@ -28,6 +28,10 @@ Present detected stack and proposal clearly:
    `npx clckernel . --yes` (`--dry-run` first to show the plan). The CLI writes the guards, the
    pre-commit hook (`.githooks/pre-commit`, or `.husky/pre-commit` when Husky already runs the
    repository's hooks), the playbooks and the IDE mirrors. Never write the hook by hand.
+   When the project already had its own `AGENTS.md` without the kernel rules, the CLI keeps it and writes
+   `AGENTS.md.clckernel-new` (the rules followed by the project's text). Show the user the difference, and replace
+   `AGENTS.md` with it only after they approve. If they prefer to keep only their document, offer
+   `update: { exclude: [AGENTS.md] }` in `.clckernel.yaml`.
 2. `.clckernel.yaml` is optional: without it every default applies. Write keys only when the user
    chose a customization, only with the keys the README "Configuration" table lists (`rules`,
    `exclude_paths`, `mirrors`, `hitl`, `update`, `tdd`, `severities`, `guard_exclude`) and only what differs from the

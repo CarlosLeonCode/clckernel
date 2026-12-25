@@ -11,6 +11,7 @@ const { createIO, runWithIO, activeIO, currentIO, registeredPaths, MANAGED_REGIS
 const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('./onboarding');
 const { renderSafeguards, stackLines, extraLines } = require('./safeguards');
 const { sha256 } = require('./io');
+const { AGENTS_FILE, provideAgentsMd } = require('./agents-md');
 
 /**
  * Shell condition that decides at commit time whether an external tool runs.
@@ -867,7 +868,9 @@ const sectionHash = (text) => sha256(Buffer.from(text.trimEnd(), 'utf-8'));
  *   - a section that differs and was edited, or has no recorded hash (an
  *     older install), keeps AGENTS.md untouched: the refreshed document is
  *     written to AGENTS.md.clckernel-new (io.protect) instead.
- * A section the document does not have is never added.
+ * A section the document does not have is never added. When this run kept an
+ * AGENTS.md without kernel rules, the document is the proposal it wrote next
+ * to it, so accepting it gives the lines of the installed guards.
  * @param {object} io - Active io session
  * @param {string} targetDir - Project root
  * @param {object} config - Detected config
@@ -877,8 +880,13 @@ const sectionHash = (text) => sha256(Buffer.from(text.trimEnd(), 'utf-8'));
  */
 function syncAgentsSections(io, targetDir, config, state, { refresh = false } = {}) {
   const recorded = io.registry.agentsSections || {};
-  const current = io.read(path.join(targetDir, 'AGENTS.md'));
+  const { agentsRules, protected: kept, written } = io.plan();
+  const proposal = agentsRules === 'missing' ? kept.find(entry => entry.path === AGENTS_FILE) : null;
+  if (agentsRules === 'missing' && !proposal) return {}; // update.exclude
+  const current = io.read(path.join(targetDir, proposal ? proposal.newPath : AGENTS_FILE));
   if (!current) return {};
+  // The sections of a document this run wrote are the kernel's.
+  const own = !!proposal || written.includes(AGENTS_FILE);
   const original = current.toString('utf-8');
   const hashes = {};
   const pending = [];
@@ -893,7 +901,7 @@ function syncAgentsSections(io, targetDir, config, state, { refresh = false } = 
     }
     if (recorded[heading]) hashes[heading] = recorded[heading];
     if (!refresh) continue;
-    if (recorded[heading] !== sectionHash(section.text)) edited = true;
+    if (!own && recorded[heading] !== sectionHash(section.text)) edited = true;
     // The section keeps its own trailing blank lines (the spacing before the next heading).
     const trailing = /\s*$/.exec(section.text)[0];
     text = text.slice(0, section.start) + fresh.trimEnd() + trailing + text.slice(section.end);
@@ -904,7 +912,10 @@ function syncAgentsSections(io, targetDir, config, state, { refresh = false } = 
     io.protect('AGENTS.md', text, 'kernel sections edited locally, or no recorded hash: merge the new safeguards by hand');
     return hashes;
   }
-  if (io.writeFile(path.join(targetDir, 'AGENTS.md'), text) !== 'excluded') {
+  const status = proposal
+    ? io.protect(AGENTS_FILE, text, proposal.reason)
+    : io.writeFile(path.join(targetDir, AGENTS_FILE), text);
+  if (status !== 'excluded') {
     for (const { heading, sha } of pending) hashes[heading] = sha;
   }
   return hashes;
@@ -999,9 +1010,7 @@ function generateHarnessWith(io, targetDir, configOrNull, options = {}) {
     // Directories and .gitignore as any adapter provisions them; the law file
     // is the multi-part one, never written over a project's own AGENTS.md.
     config.parts[0].adapter.provision(targetDir, { ...config, skipAgentsMd: true });
-    if (!io.exists(path.join(targetDir, 'AGENTS.md'))) {
-      io.writeFile(path.join(targetDir, 'AGENTS.md'), partsAgentsMd(config));
-    }
+    provideAgentsMd(io, targetDir, partsAgentsMd(config));
   } else if (config.adapter) {
     config.adapter.provision(targetDir, config);
   } else {
@@ -1074,13 +1083,9 @@ ${isFront ? `- UI Component Reuse First protocol (agent-enforced; not checked by
 ${commandTable(testRunner)}
 ${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
-    // Guard: never overwrite an existing project-customized AGENTS.md.
-    // This prevents clckernel update from replacing project-specific
+    // A project's own AGENTS.md is never overwritten: it holds
     // invariants the template cannot know about.
-    if (!io.exists(path.join(targetDir, 'AGENTS.md'))) {
-      io.writeFile(path.join(targetDir, 'AGENTS.md'), agentsContent);
-    }
-
+    provideAgentsMd(io, targetDir, agentsContent);
   }
 
   // Steps 2-3: Install tools and generate the pre-commit hook from the same

@@ -318,6 +318,7 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
  * A project-customized AGENTS.md without that structure is left untouched.
  */
 function injectUpdateRow(io, resolvedDir) {
+  if (io.plan().agentsRules === 'missing') return;
   const agentsPath = path.join(resolvedDir, 'AGENTS.md');
   const current = io.read(agentsPath);
   if (!current) return;

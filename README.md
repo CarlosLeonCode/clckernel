@@ -153,7 +153,7 @@ The hook is written to `.githooks/pre-commit` (and `core.hooksPath` is set to `.
 ```bash
 npx clckernel doctor
 ```
-Checks `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, the pre-commit hook, that each guard script loads (JS) or parses (Python), and the audit orchestrators' imports. It does not run the tests.
+Checks `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, the pre-commit hook, that each guard script loads (JS) or parses (Python), and the audit orchestrators' imports. It does not run the tests. An `AGENTS.md` without the kernel rules is a `[WARN]`, which does not change the exit code (none with `update.exclude: [AGENTS.md]`).
 
 ---
 
@@ -183,6 +183,9 @@ Next steps
   `git init && git config core.hooksPath .githooks`, then the commit.
 - In a full-stack or monorepo install, step 1 adds that the hook runs the checks of every part from the
   repository root.
+- When the project already had its own `AGENTS.md`, without the kernel rules, the file is kept and a first step
+  says so: `AGENTS.md.clckernel-new` holds the rules followed by your text, to review and replace `AGENTS.md`
+  with. A file that only holds the blocks Next.js generates gets the rules before them.
 - Step 2 lists only the mirrors this run wrote or found up to date. A file of the same name that is not a
   symlink (your own `CLAUDE.md`, for example) is kept, and that agent reads your file instead of `AGENTS.md`.
   With no mirror written, step 2 says to use an agent that reads `AGENTS.md` itself.
@@ -296,6 +299,12 @@ npx clckernel . --yes --dry-run
   written next to it as `AGENTS.md.clckernel-new` for you to merge (listed as protected). Every other section
   is never touched, a document without those headings is left alone, `update.exclude: [AGENTS.md]` keeps it
   out entirely, and `--dry-run` writes nothing.
+- **An `AGENTS.md` without the kernel rules** (install and update): the rules are recognized by `RULE #0`, the
+  *Universal Command Interface* heading or the kernel's signature line, so a rewritten document counts as having
+  them. Without any of the three, a file that only holds generated `<!-- BEGIN:nextjs-… -->` blocks gets the rules
+  before the blocks; any other file is kept byte for byte, and the rules followed by its text go to
+  `AGENTS.md.clckernel-new`. `plan.agentsRules` in `--json` is `present` or `missing`. To keep only your own
+  document, list it in `update.exclude`.
 - **`.gitignore`:** an entry whose path git tracks (a mirror or the skill you commit, or `sdds/*` / `openspec/*`
   when you commit specs there; `.gitkeep` alone does not count) is never added, on install or update; it is
   reported as *tracked, not ignored*. A line already in your `.gitignore` is not edited.

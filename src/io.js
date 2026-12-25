@@ -126,6 +126,8 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     excluded: [],
     // tools whose role agents (clckernel-builder, clckernel-explorer) the run leaves installed; update --add-agents adds more.
     roleAgents: [],
+    // whether AGENTS.md has the kernel rules after the run: 'present' | 'missing' (src/agents-md.js).
+    agentsRules: null,
   };
 
   const rel = (abs) => toPosix(path.relative(projectRoot, abs));
@@ -349,6 +351,11 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     note(plan.roleAgentsSkipped, rel);
   }
 
+  /** Records whether AGENTS.md has the kernel rules after the run. */
+  function noteAgentsRules(status) {
+    plan.agentsRules = status;
+  }
+
   /** Records a .gitignore entry left out because the project tracks that path. */
   function noteTrackedNotIgnored(entry) {
     note(plan.trackedNotIgnored, entry);
@@ -421,6 +428,7 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     noteTrackedNotIgnored,
     noteRoleAgents,
     noteRoleAgentSkipped,
+    noteAgentsRules,
     remove,
     move,
     appendGitignore,

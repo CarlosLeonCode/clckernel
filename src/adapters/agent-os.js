@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const BaseAdapter = require('./base');
 const { currentIO, registeredPaths } = require('../io');
+const { provideAgentsMd } = require('../agents-md');
 const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('../onboarding');
 
 /** Skills the harness installs itself: never a detection signal. */
@@ -267,13 +268,10 @@ ${this.getSafeguards().map(s => `- ${s}`).join('\n')}
 ${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
 
-    // Guard: never overwrite a project-customized AGENTS.md (e.g. a law file
+    // A project's own AGENTS.md is never overwritten (e.g. a law file
     // carrying domain invariants the template cannot know about).
     const io = currentIO(targetDir);
-    const dualAgentsPath = path.join(targetDir, 'AGENTS.md');
-    if (!io.exists(dualAgentsPath)) {
-      io.writeFile(dualAgentsPath, dualLayerAgents);
-    }
+    provideAgentsMd(io, targetDir, dualLayerAgents);
 
     // 3. Create AI IDE mirror symlinks
     const mirrors = ['CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules'];

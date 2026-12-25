@@ -11,6 +11,7 @@ const { spawnSync } = require('child_process');
 /** Parses the file given as argv[1]; the path never touches a shell. */
 const PY_PARSE_SCRIPT = 'import ast, sys\nast.parse(open(sys.argv[1]).read())';
 const { colors } = require('./ui');
+const { AGENTS_FILE, hasKernelRules } = require('./agents-md');
 
 /**
  * How Node loads tools/*.js: the nearest
@@ -45,9 +46,36 @@ function moduleTypeCheck(targetDir, toolsDir) {
 }
 
 /**
+ * A warning when AGENTS.md has no kernel rules. It is not a failure: a
+ * project may keep its own document, and one that says so in the config
+ * (update.exclude) is not warned.
+ * @param {string} targetDir - Project root
+ * @returns {{ name: string, status: 'warn', detail: string }|null}
+ */
+function agentsRulesCheck(targetDir) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(targetDir, AGENTS_FILE), 'utf-8');
+  } catch {
+    return null; // Missing: the law document check reports it.
+  }
+  if (hasKernelRules(text)) return null;
+  try {
+    const { readProjectConfig, globMatcher } = require('./config');
+    if (globMatcher(readProjectConfig(targetDir).config.update.exclude)(AGENTS_FILE)) return null;
+  } catch {} // An invalid config excludes nothing here; install and update report it.
+  return {
+    name: 'AGENTS.md has no kernel rules',
+    status: 'warn',
+    detail: 'run `npx clckernel update .`, then review AGENTS.md.clckernel-new and replace AGENTS.md with it ' +
+      '(to keep only your own document, list AGENTS.md in update.exclude)',
+  };
+}
+
+/**
  * Runs every health check against targetDir and prints the results.
  * @param {string} targetDir - Project to inspect
- * @returns {number} Number of failed checks (0 means healthy)
+ * @returns {number} Number of failed checks (0 means healthy; warnings do not count)
  */
 function runDoctor(targetDir) {
   console.log(`\n${colors.bold}${colors.cyan}CLC KERNEL DOCTOR — HEALTH CHECK${colors.reset}\n`);
@@ -58,6 +86,8 @@ function runDoctor(targetDir) {
   // === Structural checks ===
   const hasAgentsMd = fs.existsSync(path.join(targetDir, 'AGENTS.md'));
   checks.push({ name: 'AGENTS.md law document', status: hasAgentsMd });
+  const agentsRules = agentsRulesCheck(targetDir);
+  if (agentsRules) checks.push(agentsRules);
 
   const hasSdds = fs.existsSync(path.join(targetDir, 'sdds'));
   checks.push({ name: 'sdds/ local spec directory', status: hasSdds });
@@ -147,8 +177,12 @@ function runDoctor(targetDir) {
 
   // === Results ===
   let passedCount = 0;
+  let warnings = 0;
   checks.forEach(({ name, status, detail }) => {
-    if (status) {
+    if (status === 'warn') {
+      warnings++;
+      console.log(`  ${colors.amber}⚠ [WARN]${colors.reset} ${name}${colors.gray} — ${detail}${colors.reset}`);
+    } else if (status) {
       passedCount++;
       console.log(`  ${colors.emerald}✔ [PASS]${colors.reset} ${name}`);
     } else {
@@ -158,12 +192,14 @@ function runDoctor(targetDir) {
   });
 
   console.log('\n---------------------------------------------------------------');
-  if (passedCount === checks.length) {
-    console.log(` ${colors.bgEmerald} HEALTHY ${colors.reset} ${colors.emerald}${colors.bold}All ${checks.length} doctor checks passed.${colors.reset}\n`);
+  const failures = checks.length - passedCount - warnings;
+  if (failures === 0) {
+    const warned = warnings > 0 ? ` ${colors.amber}${warnings} warning${warnings === 1 ? '' : 's'}.${colors.reset}` : '';
+    console.log(` ${colors.bgEmerald} HEALTHY ${colors.reset} ${colors.emerald}${colors.bold}All ${passedCount} doctor checks passed.${colors.reset}${warned}\n`);
   } else {
-    console.log(` ${colors.amber}  ${checks.length - passedCount} issue(s) detected. Run \`npx clckernel\` to repair.${colors.reset}\n`);
+    console.log(` ${colors.amber}  ${failures} issue(s) detected. Run \`npx clckernel\` to repair.${colors.reset}\n`);
   }
-  return checks.length - passedCount;
+  return failures;
 }
 
 module.exports = { runDoctor };

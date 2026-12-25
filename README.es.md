@@ -154,7 +154,7 @@ El hook se escribe en `.githooks/pre-commit` (y `core.hooksPath` apunta a `.gith
 ```bash
 npx clckernel doctor
 ```
-Verifica `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, el hook de pre-commit, que cada script de guard cargue (JS) o parsee (Python) y los imports de los orquestadores de auditoría. No ejecuta los tests.
+Verifica `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, el hook de pre-commit, que cada script de guard cargue (JS) o parsee (Python) y los imports de los orquestadores de auditoría. No ejecuta los tests. Un `AGENTS.md` sin las reglas del kernel es un `[WARN]`, que no cambia el código de salida (no aparece con `update.exclude: [AGENTS.md]`).
 
 ---
 
@@ -184,6 +184,9 @@ Next steps
   p. ej. `git init && git config core.hooksPath .githooks`, y luego el commit.
 - En una instalación full-stack o monorepo, el paso 1 agrega que el hook ejecuta las verificaciones de cada
   parte desde la raíz del repositorio.
+- Cuando el proyecto ya tenía su propio `AGENTS.md`, sin las reglas del kernel, el archivo se conserva y un primer
+  paso lo indica: `AGENTS.md.clckernel-new` contiene las reglas seguidas de tu texto, para revisarlo y reemplazar
+  `AGENTS.md`. Un archivo que solo contiene los bloques que genera Next.js recibe las reglas antes de ellos.
 - El paso 2 lista solo los mirrors que esta ejecución escribió o encontró al día. Un archivo con el mismo
   nombre que no es un symlink (por ejemplo, tu propio `CLAUDE.md`) se conserva, y ese agente lee tu archivo en
   lugar de `AGENTS.md`. Si no se escribió ningún mirror, el paso 2 indica usar un agente que lea `AGENTS.md`
@@ -297,6 +300,12 @@ npx clckernel . --yes --dry-run
   refrescado se escribe al lado como `AGENTS.md.clckernel-new` para que lo fusiones (listado como protegido).
   El resto de secciones nunca se toca, un documento sin esos encabezados no se toca, `update.exclude:
   [AGENTS.md]` lo deja fuera por completo y `--dry-run` no escribe nada.
+- **Un `AGENTS.md` sin las reglas del kernel** (install y update): las reglas se reconocen por `RULE #0`, el
+  encabezado *Universal Command Interface* o la línea de firma del kernel, así que un documento reescrito cuenta
+  como que las tiene. Sin ninguna de las tres, un archivo que solo contiene bloques generados
+  `<!-- BEGIN:nextjs-… -->` recibe las reglas antes de los bloques; cualquier otro se conserva byte por byte, y las
+  reglas seguidas de su texto van a `AGENTS.md.clckernel-new`. `plan.agentsRules` en `--json` es `present` o
+  `missing`. Para mantener solo tu documento, inclúyelo en `update.exclude`.
 - **Mirrors:** un mirror que borraste (p. ej. `.cursor/rules/clckernel_context.mdc`) no se recrea; se reporta
   como *not present (skipped)*. Una instalación nueva los sigue creando todos.
 - **`.gitignore`:** una entrada cuya ruta git trackea (un mirror o la skill que commiteas, o `sdds/*` /
