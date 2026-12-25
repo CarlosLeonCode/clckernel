@@ -299,8 +299,9 @@ npx clckernel . --yes --dry-run
   [AGENTS.md]` lo deja fuera por completo y `--dry-run` no escribe nada.
 - **Mirrors:** un mirror que borraste (p. ej. `.cursor/rules/clckernel_context.mdc`) no se recrea; se reporta
   como *not present (skipped)*. Una instalación nueva los sigue creando todos.
-- **`.gitignore`:** una entrada cuya ruta git trackea (un mirror o la skill que commiteas) nunca se agrega, ni
-  en install ni en update; se reporta como *tracked, not ignored*.
+- **`.gitignore`:** una entrada cuya ruta git trackea (un mirror o la skill que commiteas, o `sdds/*` /
+  `openspec/*` cuando commiteas specs ahí; un `.gitkeep` solo no cuenta) nunca se agrega, ni en install ni en
+  update; se reporta como *tracked, not ignored*. Una línea que ya está en tu `.gitignore` no se edita.
 ```bash
 npx clckernel update . --add-guards check_skills,check_placeholders
 npx clckernel update . --add-guards all

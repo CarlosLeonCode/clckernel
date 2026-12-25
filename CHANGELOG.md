@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   in any file, a literal never does, and anything else (a handler passed by name, `wrap(handler)`) counts only in a
   file that imports from `@modelcontextprotocol/`. `registerTool` is checked as before. Not seen any more: a handler
   passed by name on a server received from another file, in a file with no SDK import.
+- Install and update no longer add `openspec/*` or `sdds/*` to `.gitignore` when git tracks files in that directory
+  (#10). The check that leaves out tracked paths skipped every entry with a glob, so a project that commits its specs
+  stopped seeing new ones in `git status`. The entry is now left out together with its `!<dir>/.gitkeep` line and
+  reported as *tracked, not ignored*; a directory where only `.gitkeep` is tracked is ignored as before. A line
+  already in `.gitignore` is not edited: in a project installed with an earlier version, delete `openspec/*` and
+  `!openspec/.gitkeep` (or `sdds/*` and `!sdds/.gitkeep`), or add `!/openspec/*` (`!/sdds/*`) after them.
 
 ## [2.4.0] - 2026-12-12
 

@@ -14,25 +14,30 @@ const GIT_LOCAL_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX
 
 /**
  * Entries whose path (or, for a directory entry, anything under it) is
- * tracked by git in targetDir. Only
- * literal paths are checked: negations and glob patterns are kept as they
+ * tracked by git in targetDir. Only literal paths are checked, plus
+ * `<dir>/*`, checked as its directory (the kernel's own `<dir>/.gitkeep` does
+ * not count as content): negations and other glob patterns are kept as they
  * are. Outside a git repository nothing is tracked. One `git ls-files` call.
  * @param {string} targetDir - Project root
  * @param {string[]} entries - Candidate .gitignore entries
  * @returns {Set<string>}
  */
 function trackedEntries(targetDir, entries) {
-  const literal = entries.filter((e) => !e.startsWith('!') && !/[*?[\\]/.test(e));
+  const bare = (e) => e.replace(/\/\*?$/, '');
+  const literal = entries.filter((e) => !e.startsWith('!') && !/[*?[\\]/.test(bare(e)));
   if (literal.length === 0) return new Set();
   const env = { ...process.env };
   for (const key of GIT_LOCAL_ENV) delete env[key];
-  const bare = (e) => e.replace(/\/+$/, '');
   const res = spawnSync('git', ['ls-files', '-z', '--', ...literal.map((e) => `:(literal)${bare(e)}`)], {
-    cwd: targetDir, env, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'],
+    cwd: targetDir, env, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: Infinity,
   });
   if (res.error || res.status !== 0) return new Set();
   const files = res.stdout.split('\0').filter(Boolean);
-  return new Set(literal.filter((e) => files.some((f) => f === bare(e) || f.startsWith(`${bare(e)}/`))));
+  return new Set(literal.filter((e) => {
+    const dir = `${bare(e)}/`;
+    if (e.endsWith('/*')) return files.some((f) => f.startsWith(dir) && f !== `${dir}.gitkeep`);
+    return files.some((f) => f === bare(e) || f.startsWith(dir));
+  }));
 }
 
 /**
@@ -112,9 +117,11 @@ function ensureGitignoreEntries(targetDir) {
     .filter(entry => !existingLines.has(entry.trim()));
   const tracked = trackedEntries(targetDir, candidates);
   for (const entry of tracked) io.noteTrackedNotIgnored(entry);
+  // Without `<dir>/*` its `!<dir>/.gitkeep` has nothing to negate.
+  const leftOut = (entry) => tracked.has(entry) || tracked.has(entry.replace(/^!(.*\/)\.gitkeep$/, '$1*'));
 
   for (const section of MANAGED_GITIGNORE_SECTIONS) {
-    const missingEntries = entriesOf(section).filter(entry => !existingLines.has(entry.trim()) && !tracked.has(entry));
+    const missingEntries = entriesOf(section).filter(entry => !existingLines.has(entry.trim()) && !leftOut(entry));
     if (missingEntries.length > 0) {
       sectionsToAppend.push(`${section.header}\n${missingEntries.join('\n')}`);
       added.push(...missingEntries);

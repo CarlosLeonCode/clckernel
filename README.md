@@ -296,8 +296,9 @@ npx clckernel . --yes --dry-run
   written next to it as `AGENTS.md.clckernel-new` for you to merge (listed as protected). Every other section
   is never touched, a document without those headings is left alone, `update.exclude: [AGENTS.md]` keeps it
   out entirely, and `--dry-run` writes nothing.
-- **`.gitignore`:** an entry whose path git tracks (a mirror or the skill you commit) is never added, on
-  install or update; it is reported as *tracked, not ignored*.
+- **`.gitignore`:** an entry whose path git tracks (a mirror or the skill you commit, or `sdds/*` / `openspec/*`
+  when you commit specs there; `.gitkeep` alone does not count) is never added, on install or update; it is
+  reported as *tracked, not ignored*. A line already in your `.gitignore` is not edited.
 ```bash
 npx clckernel update . --add-guards check_skills,check_placeholders
 npx clckernel update . --add-guards all
