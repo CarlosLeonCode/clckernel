@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * UI Component Reuse Guard
- * Verifies @/components/ui/ imports and semantic Tailwind token usage.
+ * Scans changed JS/TS files (.tsx, .jsx, .ts, .js) for raw <button>, <select>
+ * and <input> elements in a file that imports nothing from @/components/ui/,
+ * raw Tailwind color classes and inline styles.
  * The UI primitives themselves (`ui_reuse.primitives` in .clckernel.yaml,
  * default any file under components/ui/) are exempt from the raw-element
  * rules: they are where the raw <button>/<input>/<select> belong.
@@ -9,12 +11,16 @@
  * file of a package that depends on neither react nor next (a library that
  * builds an HTML string, a backend part) is not React UI and is not checked;
  * a file with no package.json above it is checked.
+ * A match in a comment does not count, nor does an element or an inline style
+ * in a string, a template or a regex literal (maskJsx, _jscode.js); class
+ * names are read in literals too. Test and generated files are skipped.
  * Self-contained: uses only Node.js built-ins.
  *
  * @param {string} targetDir - Directory to scan (defaults to cwd)
  * @returns {{ exitCode: number, skipped: boolean, name: string, data: object }}
  */
 const { changedFiles, readFile, projectConfig, globMatcher, nearestPackageDeps } = require('./_changes');
+const { maskJsx, isTestOrGenerated } = require('./_jscode');
 
 /** ui_reuse.primitives default (GUARD_SECTIONS in _config.js), for an older _config.js without it. */
 const DEFAULT_PRIMITIVES = ['**/components/ui/**'];
@@ -34,7 +40,7 @@ const check = async function checkUiReuse(targetDir) {
   // elements as fixtures, so they are not product UI either.
   const isTestFile = f =>
     /(^|\/)(test|tests|__tests__)\//.test(f) || /\.(test|spec)\.[jt]sx?$/.test(f);
-  files = (files || []).map(f => f.trim()).filter(f => !f.startsWith('tools/') && !isTestFile(f));
+  files = (files || []).map(f => f.trim()).filter(f => !f.startsWith('tools/') && !isTestFile(f) && !isTestOrGenerated(f));
 
   // Only React UI: the nearest package.json (as of the same snapshot) must
   // depend on react or next; null (no package.json at all) keeps the file.
@@ -63,6 +69,18 @@ const check = async function checkUiReuse(targetDir) {
     if (content === null) continue;
 
     const fileViolations = [];
+    // The rules match the source as it is; a match is dropped by where it starts.
+    const { code, masked } = maskJsx(content);
+    // `exempt` (a sticky regex) reads on from the end of a match and excuses it.
+    const isRendered = (re, exempt) => {
+      for (const match of content.matchAll(re)) {
+        if (masked[match.index] !== content[match.index]) continue;
+        if (!exempt) return true;
+        exempt.lastIndex = match.index + match[0].length;
+        if (!exempt.test(content)) return true;
+      }
+      return false;
+    };
 
     // Check: non-component files importing from @/components/ui/ directly
     // (components within ui/ are allowed to reference each other)
@@ -74,7 +92,7 @@ const check = async function checkUiReuse(targetDir) {
     // Check: raw HTML elements that should be replaced with UI primitives
     // <button without className referencing ui/ or a design system
     const primitive = isPrimitive(file);
-    const hasRawButton = !primitive && /<button\b(?![^>]*className\s*=\s*['"][^'"]*(?:ui-|btn-|button))/i.test(content);
+    const hasRawButton = !primitive && isRendered(/<button\b/gi, /[^>]*className\s*=\s*['"][^'"]*(?:ui-|btn-|button)/iy);
     if (hasRawButton && !/from\s+['"]@\/components\/ui\//.test(content)) {
       fileViolations.push({
         lineNo: 0,
@@ -84,7 +102,7 @@ const check = async function checkUiReuse(targetDir) {
     }
 
     // Check: raw <select> without UI primitive
-    if (!primitive && /<select\b/i.test(content) && !/from\s+['"]@\/components\/ui\//.test(content)) {
+    if (!primitive && isRendered(/<select\b/gi) && !/from\s+['"]@\/components\/ui\//.test(content)) {
       fileViolations.push({
         lineNo: 0,
         rule: 'raw-select',
@@ -93,7 +111,7 @@ const check = async function checkUiReuse(targetDir) {
     }
 
     // Check: raw <input> without UI primitive (except type=hidden)
-    if (!primitive && /<input\b(?!.*type\s*=\s*['"]hidden['"])/i.test(content) && !/from\s+['"]@\/components\/ui\//.test(content)) {
+    if (!primitive && isRendered(/<input\b/gi, /.*type\s*=\s*['"]hidden['"]/iy) && !/from\s+['"]@\/components\/ui\//.test(content)) {
       fileViolations.push({
         lineNo: 0,
         rule: 'raw-input',
@@ -102,10 +120,10 @@ const check = async function checkUiReuse(targetDir) {
     }
 
     // Check: hardcoded colors that should use semantic tokens
-    // Raw Tailwind color classes (bg-blue-500, text-red-600, etc.)
+    // Raw Tailwind color classes (bg-blue-500, text-red-600, etc.), in strings too
     const rawColorRegex = /\b(?:bg|text|border|ring|shadow|outline|from|to|via)-(?:red|blue|green|yellow|orange|purple|pink|indigo|teal|cyan|emerald|lime|amber|violet|fuchsia|rose|sky|slate|gray|zinc|neutral|stone)-\d+\b/g;
-    const rawColors = content.match(rawColorRegex);
-    if (rawColors && rawColors.length > 0) {
+    const rawColors = [...content.matchAll(rawColorRegex)].filter(m => code[m.index] === content[m.index]).map(m => m[0]);
+    if (rawColors.length > 0) {
       fileViolations.push({
         lineNo: 0,
         rule: 'raw-colors',
@@ -113,12 +131,12 @@ const check = async function checkUiReuse(targetDir) {
       });
     }
 
-    // Check: inline styles that bypass Tailwind
-    if (/style\s*=\s*\{\s*\{/.test(content)) {
+    // Check: inline styles that bypass the project's classes
+    if (isRendered(/style\s*=\s*\{\s*\{/g)) {
       fileViolations.push({
         lineNo: 0,
         rule: 'inline-styles',
-        message: 'Inline styles detected — prefer Tailwind utility classes for consistency',
+        message: "Inline styles detected — prefer the project's classes and design tokens for consistency",
       });
     }
 

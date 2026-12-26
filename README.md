@@ -675,10 +675,11 @@ repositories (PHP parts are found only through workspaces of other tools and the
   for what each one does not see. They are JS guards, so a Python-only stack with Supabase needs Node at
   commit time (it has it: the CLI runs with npx).
 - **The frontend guards look for tags in the text of a file, not in the rendered page.** `check_a11y`,
-  `check_performance` and `check_seo` leave out tags inside comments, strings, templates and regexes, and skip test and
-  generated files. When a file cannot be read that way (for example, an element that never closes), its whole text is
-  checked, so a tag in a comment may be reported. `check_seo` reports more than one `<h1>` in a page file as a warning:
-  it cannot tell the branches of a condition apart.
+  `check_performance`, `check_seo`, `check_ui_reuse` and `check_responsive` leave out tags inside comments, strings,
+  templates and regexes, and skip test and generated files. The last two also check class names (`bg-red-500`,
+  `w-[900px]`), which they leave out only in comments. When a file cannot be read that way (for example, an element that
+  never closes), its whole text is checked, so a tag in a comment may be reported. `check_seo` reports more than one
+  `<h1>` in a page file as a warning: it cannot tell the branches of a condition apart.
 - **Windsurf has no default mirror.** List `.windsurfrules` in `mirrors.list` before installing; on an
   existing install `update` does not add mirrors, so create it yourself (`ln -s AGENTS.md .windsurfrules`).
 - **External linters and test runners run only when available.** The hook runs each one (tsc, ruff, pytest,

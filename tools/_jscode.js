@@ -1,7 +1,8 @@
 /**
  * JavaScript/TypeScript source helpers shared by check_query_efficiency and
- * check_mcp_contracts (maskJs) and by check_a11y, check_performance and
- * check_seo (maskTags, maskMarkup, openingTags). Not a parser: scanners that
+ * check_mcp_contracts (maskJs), by check_a11y, check_performance and check_seo
+ * (maskTags, maskMarkup, openingTags) and by check_ui_reuse and
+ * check_responsive (maskJsx, maskMarkup, maskCss). Not a parser: scanners that
  * blank comments and literal text so the guards' patterns only see code.
  *
  *   maskJs(source) -> { code, masked }
@@ -16,6 +17,9 @@
  *
  *   maskTags(source) -> the source with the tags that are only text hidden
  *     Reads JSX. See its comment below.
+ *
+ *   maskJsx(source) -> { code, masked }
+ *     maskJs for a source with JSX, read by the same scanner as maskTags.
  *
  * Self-contained: Node.js built-ins; the generated-file globs come from the
  * sibling _config.js (with yaml.js), installed next to every JS guard.
@@ -201,13 +205,40 @@ function execAt(re, text, offset) {
  * @returns {string}
  */
 function maskTags(source) {
-  let edits = null;
+  return blankEdits(source, readEdits(source), (edit, ch) => edit.comment || ch === '<');
+}
+
+/**
+ * maskJs for a source with JSX: `code` has the comments blanked, `masked` the
+ * contents of string, template and regex literals too (JSX attribute strings
+ * included; the code inside `${...}` stays). Same length and line breaks as
+ * the source, so a match at `i` starts in a comment when `code[i]` is not
+ * `source[i]`, and in a comment or a literal when `masked[i]` is not. When the
+ * scanner cannot read the source, both are the source.
+ * @param {string} source
+ * @returns {{ code: string, masked: string }}
+ */
+function maskJsx(source) {
+  const edits = readEdits(source);
+  return {
+    code: blankEdits(source, edits, (edit) => edit.comment),
+    masked: blankEdits(source, edits, () => true),
+  };
+}
+
+/** The tagEdits of a source, or null when it cannot be read. */
+function readEdits(source) {
   try {
-    edits = tagEdits(source);
+    return tagEdits(source);
   } catch (err) {
     // Nested too deep for the call stack: unreadable.
     if (!(err instanceof RangeError)) throw err;
+    return null;
   }
+}
+
+/** The source with the characters of its edits that `hides(edit, ch)` picks blanked; line breaks are kept. */
+function blankEdits(source, edits, hides) {
   if (edits === null) return source;
   const out = source.split('');
   const pending = [edits];
@@ -218,7 +249,7 @@ function maskTags(source) {
         continue;
       }
       for (let k = edit.from; k < edit.to; k++) {
-        if (edit.comment ? out[k] !== '\n' && out[k] !== '\r' : out[k] === '<') out[k] = ' ';
+        if (out[k] !== '\n' && out[k] !== '\r' && hides(edit, out[k])) out[k] = ' ';
       }
     }
   }
@@ -226,9 +257,9 @@ function maskTags(source) {
 }
 
 /**
- * What maskTags hides: `{ from, to, comment }` ranges, nested in arrays (one
- * per JSX element), or null when the source cannot be read. Every reader
- * returns the offset after what it read, or FAIL.
+ * The comments and literals of a source: `{ from, to, comment }` ranges,
+ * nested in arrays (one per JSX element), or null when the source cannot be
+ * read. Every reader returns the offset after what it read, or FAIL.
  */
 function tagEdits(source) {
   const n = source.length;
@@ -513,24 +544,44 @@ function tagEdits(source) {
   return code(0, edits, true) === FAIL ? null : edits;
 }
 
+/** A text as spaces; line breaks are kept. */
+const spaces = (text) => text.replace(/[^\r\n]/g, ' ');
+
 /**
- * maskTags for markup files (.html, .vue, .astro): HTML comments become
- * spaces, `<script>` bodies (and the Astro frontmatter) go through maskTags,
- * and a `<style>` body has no tags. With `astro`, a commented-out expression
- * (an opening brace followed by a block comment) is blanked too. The rest is
- * markup and stays as it is, strings inside template expressions included.
+ * A quoted string, an unquoted `url(...)`, a `//` line (a comment in SCSS and
+ * Less) or a block comment; group 1 is the end of a comment that closes.
+ */
+const CSS_TOKEN = /"[^"\\\n]*(?:\\(?:\r\n|[\s\S])[^"\\\n]*)*"?|'[^'\\\n]*(?:\\(?:\r\n|[\s\S])[^'\\\n]*)*'?|url\((?!\s*["'])[^)\\]*(?:\\[\s\S][^)\\]*)*|\/\/.*|\/\*[\s\S]*?(?:(\*\/)|$)/gi;
+
+/**
+ * CSS with its block comments blanked (same length and line breaks). A
+ * comment that never closes stays, and so do strings and `//` lines.
  * @param {string} source
- * @param {{ astro?: boolean }} [options]
  * @returns {string}
  */
-function maskMarkup(source, { astro = false } = {}) {
-  const spaces = (text) => text.replace(/[^\r\n]/g, ' ');
+function maskCss(source) {
+  return source.replace(CSS_TOKEN, (token, closed) => (closed ? spaces(token) : token));
+}
+
+/**
+ * maskTags for markup files (.html, .vue, .astro): HTML comments become
+ * spaces, `<script>` bodies (and the Astro frontmatter) go through
+ * `maskScript`, and `<style>` bodies through `maskStyle` (by default they have
+ * no tags). With `astro`, a commented-out expression (an opening brace
+ * followed by a block comment) is blanked too. The rest is markup and stays as
+ * it is, strings inside template expressions included.
+ * @param {string} source
+ * @param {{ astro?: boolean, maskScript?: (text: string) => string, maskStyle?: (text: string) => string }} [options]
+ *   Both functions keep the length and the line breaks of the text.
+ * @returns {string}
+ */
+function maskMarkup(source, { astro = false, maskScript = maskTags, maskStyle = (text) => text.replace(/</g, ' ') } = {}) {
   let out = '';
   let from = 0;
   if (astro) {
     const fence = /^(\uFEFF?\s*---)([^\S\n]*\n(?:[\s\S]*?\n)?)---/.exec(source);
     if (fence) {
-      out = `${fence[1]}${maskTags(fence[2])}`;
+      out = `${fence[1]}${maskScript(fence[2])}`;
       from = out.length;
     }
   }
@@ -563,7 +614,7 @@ function maskMarkup(source, { astro = false } = {}) {
     const text = source.slice(start, end);
     out += source.slice(from, start);
     if (!stop[1]) out += spaces(text);
-    else out += stop[1].toLowerCase() === 'script' ? maskTags(text) : text.replace(/</g, ' ');
+    else out += stop[1].toLowerCase() === 'script' ? maskScript(text) : maskStyle(text);
     from = end;
     stops.lastIndex = end;
   }
@@ -655,5 +706,5 @@ function isTestOrGenerated(file) {
 const JS_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
 
 module.exports = {
-  maskJs, matchingClose, lineOf, isTestOrGenerated, JS_EXTENSIONS, maskTags, maskMarkup, openingTags,
+  maskJs, matchingClose, lineOf, isTestOrGenerated, JS_EXTENSIONS, maskTags, maskJsx, maskMarkup, maskCss, openingTags,
 };

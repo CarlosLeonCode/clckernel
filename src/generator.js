@@ -618,6 +618,8 @@ const GUARD_HELPERS = {
   'check_a11y.js': ['_jscode.js'],
   'check_performance.js': ['_jscode.js'],
   'check_seo.js': ['_jscode.js'],
+  'check_ui_reuse.js': ['_jscode.js'],
+  'check_responsive.js': ['_jscode.js'],
 };
 
 /**

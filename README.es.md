@@ -682,10 +682,12 @@ convencionales).
   [Guards de tecnologías](#guards-de-tecnologias) para lo que cada uno no ve. Son guards JS, así que un stack
   solo Python con Supabase necesita Node al hacer commit (lo tiene: la CLI corre con npx).
 - **Los guards de frontend buscan etiquetas en el texto del archivo, no en la página renderizada.** `check_a11y`,
-  `check_performance` y `check_seo` dejan fuera las etiquetas dentro de comentarios, strings, templates y regex, y omiten
-  los archivos de test y generados. Cuando un archivo no se puede leer así (por ejemplo, un elemento que nunca se
-  cierra), se revisa todo su texto, así que puede reportarse una etiqueta de un comentario. `check_seo` reporta más de
-  un `<h1>` en un archivo de página como advertencia: no distingue las ramas de una condición.
+  `check_performance`, `check_seo`, `check_ui_reuse` y `check_responsive` dejan fuera las etiquetas dentro de
+  comentarios, strings, templates y regex, y omiten los archivos de test y generados. Los dos últimos también revisan
+  nombres de clases (`bg-red-500`, `w-[900px]`), que solo dejan fuera en los comentarios. Cuando un archivo no se puede
+  leer así (por ejemplo, un elemento que nunca se cierra), se revisa todo su texto, así que puede reportarse una
+  etiqueta de un comentario. `check_seo` reporta más de un `<h1>` en un archivo de página como advertencia: no
+  distingue las ramas de una condición.
 - **Windsurf no tiene mirror por defecto.** Incluye `.windsurfrules` en `mirrors.list` antes de instalar; en una
   instalación existente `update` no agrega mirrors, así que créalo tú (`ln -s AGENTS.md .windsurfrules`).
 - **Los linters y test runners externos solo corren cuando están disponibles.** El hook ejecuta cada uno (tsc,

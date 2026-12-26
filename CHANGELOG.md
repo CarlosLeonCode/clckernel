@@ -39,6 +39,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     and `document` under an `app/` or `pages/` directory, `App.*`, and those names in `.html`; `homepage.tsx` or
     `src/components/index.tsx` no longer do;
   - install and update write `tools/_jscode.js` next to these guards.
+- `check_ui_reuse` and `check_responsive` no longer report what is only text (follow-up of #12): `<button>` in a JSDoc
+  comment, `/<button[^>]*>/` or a commented-out `className="w-[900px]"` blocked the commit. A match that starts in a
+  comment is left out, and so is an element, an inline style or a viewport tag inside a string, template or regex
+  literal. Class names are still read in strings, where they are written (`className="…"`, `cva('…')`). Exemptions
+  (`max-w-`, `type="hidden"`, an import from `@/components/ui/`) work as before, and a file the scanner cannot read is
+  checked as before. Also:
+  - `check_responsive` leaves out HTML comments and the CSS comments of `.css` files and `<style>` elements;
+  - both guards skip test and generated files, as the other JS guards do;
+  - the messages about inline styles no longer name Tailwind;
+  - install and update write `tools/_jscode.js` next to these guards too.
 - Install and update say when an existing `AGENTS.md` has no kernel rules, and offer them (#9). The file was left as it
   is without a word, while the summary listed `AGENTS.md` as ready and Next steps said the agent follows it. Now:
   - a file that only holds the blocks Next.js generates (`<!-- BEGIN:nextjs-… -->`) gets the rules before them; the
