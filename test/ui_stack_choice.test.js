@@ -49,7 +49,7 @@ describe('detector.buildStackConfig', () => {
 describe('promptOptions — Elegir otro stack', () => {
   let answers;
   let calls;
-  // @clack/prompts is an ES module namespace (read-only), so promptOptions
+  // promptOptions waits for real key presses with @clack/prompts, so it
   // takes the prompts implementation as an option; this stub answers selects.
   const prompts = {
     intro: () => {},

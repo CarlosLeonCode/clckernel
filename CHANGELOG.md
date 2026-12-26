@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The CLI starts again on Node 18, and on Node 20 before 20.19 and 22 before 22.12. `@clack/prompts` 1.x ships ES modules
+  only and asks for Node 20.12, so every command ended in `ERR_REQUIRE_ESM` where `require()` cannot load them, although
+  `package.json` accepts Node 18. The dependency is now `^0.11.0`, which has a CommonJS build. The installation summary
+  wraps its own lines to the terminal, since that version does not.
+- The npm package leaves out `__pycache__`, which running the Python guards creates in `tools/`; so does
+  `scripts/build-known-hashes.js`.
+- CI runs on Ubuntu 24.04: `setup-python` has no Python 3.9 build for the image `ubuntu-latest` points to now.
+
 ## [2.4.1] - 2026-12-25
 
 ### Fixed

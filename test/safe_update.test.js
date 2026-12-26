@@ -232,7 +232,8 @@ describe('item 3: an intact older install (no registry) is updated without .clck
     const walk = (rel) => {
       for (const entry of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
         const child = `${rel}/${entry.name}`;
-        if (entry.isDirectory()) walk(child);
+        // Other tests run the Python guards, which may leave bytecode here.
+        if (entry.isDirectory()) { if (entry.name !== '__pycache__') walk(child); }
         else if (!(table[child] || []).includes(sha(fs.readFileSync(path.join(ROOT, child))))) stale.push(child);
       }
     };

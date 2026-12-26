@@ -8,6 +8,7 @@ sdds/*
 openspec/*
 !openspec/.gitkeep
 .ruff_cache/
+__pycache__/
 node_modules/
 website/dist/
 website/.astro/

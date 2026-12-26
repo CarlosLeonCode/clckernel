@@ -15,7 +15,8 @@ concurrency:
 jobs:
   test:
     name: Node ${{ matrix.node }} / Python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: from 26.04 on, setup-python has no Python 3.9 build.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

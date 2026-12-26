@@ -152,6 +152,57 @@ function partLines(config) {
   return config.parts.map((part) => `${part.dir}: ${part.framework} (${part.testRunner})`);
 }
 
+const NOTE_FRAME = 6; // columns p.note adds around a line: "│  " and "  │"
+
+/**
+ * Breaks a line at spaces so that it takes at most `width` columns, a longer
+ * word included. Colors do not count, and the open one continues on the next line.
+ * @param {string} line
+ * @param {number} width
+ * @returns {string[]}
+ */
+function wrapLine(line, width) {
+  const indent = '   ';
+  const lines = [];
+  let current = '';
+  let used = 0;
+  let color = '';
+  const breakLine = () => {
+    lines.push(current.trimEnd() + (color ? colors.reset : ''));
+    current = indent + color;
+    used = indent.length;
+  };
+  for (const token of line.split(/(\x1b\[[0-9;]*m|\s+)/).filter(Boolean)) {
+    if (token.startsWith('\x1b[')) {
+      color = token === colors.reset ? '' : color + token;
+      current += token;
+      continue;
+    }
+    if (used + token.length > width && used > indent.length) {
+      breakLine();
+      if (!token.trim()) continue;
+    }
+    let rest = token;
+    while (used + rest.length > width) {
+      const fits = width - used;
+      current += rest.slice(0, fits);
+      rest = rest.slice(fits);
+      breakLine();
+    }
+    current += rest;
+    used += rest.length;
+  }
+  lines.push(current);
+  return lines;
+}
+
+/** The text with every line wrapped to the box p.note draws; as it is when the width is unknown. */
+function fitNote(text, columns = process.stdout.columns) {
+  const width = columns - NOTE_FRAME;
+  if (!(width >= 20)) return text;
+  return text.split('\n').flatMap((line) => wrapLine(line, width)).join('\n');
+}
+
 /**
  * Prints the installation summary.
  * @param {string} targetDir - Provisioned project root
@@ -186,7 +237,7 @@ function printSuccess(targetDir, hook, config, installedGuards = [], plan = {}) 
   ].join('\n');
 
   if (p.note && p.outro) {
-    p.note(summary, '🚀 Resumen de Instalación');
+    p.note(fitNote(summary), '🚀 Resumen de Instalación');
     p.outro(`${colors.emerald}${colors.bold}¡CLC Kernel instalado exitosamente!${colors.reset}`);
   } else {
     console.log(`\n${colors.bgEmerald} SUCCESS ${colors.reset} ${colors.bold}${colors.emerald}¡CLC Kernel instalado exitosamente!${colors.reset}\n`);

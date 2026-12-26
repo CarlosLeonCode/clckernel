@@ -49,6 +49,7 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 /** Path the file takes in a consumer project, or null when the kernel does not install it. */
 function consumerPath(repoPath) {
   if (repoPath.startsWith('tools/guards/')) return null;
+  if (repoPath.split('/').includes('__pycache__')) return null; // written by running the Python guards
   if (repoPath.startsWith(LEGACY_SKILL)) return SKILL + repoPath.slice(LEGACY_SKILL.length);
   if (repoPath.startsWith(LEGACY_AGENT_TEMPLATES)) return `${ROLE_AGENT_TOOLS.claude.dir}/${repoPath.slice(LEGACY_AGENT_TEMPLATES.length)}`;
   if (repoPath.startsWith(AGENT_TEMPLATES)) {
