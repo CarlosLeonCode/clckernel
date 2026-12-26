@@ -59,13 +59,14 @@ describe('New Automatic Safeguards', () => {
       const dir = createTmpProject({});
       initGitRepo(dir);
       try {
-        fs.writeFileSync(path.join(dir, 'page.tsx'), 'export default function Page() { return <div><h1>One</h1><h1>Two</h1></div>; }');
-        execSync('git add page.tsx', { cwd: dir });
+        fs.mkdirSync(path.join(dir, 'app'));
+        fs.writeFileSync(path.join(dir, 'app/page.tsx'), 'export default function Page() { return <div><h1>One</h1><h1>Two</h1></div>; }');
+        execSync('git add app/page.tsx', { cwd: dir });
 
         const res = await checkSeo(dir);
         assert.strictEqual(res.exitCode, 1);
-        assert.ok(res.data.violations['page.tsx']);
-        assert.strictEqual(res.data.violations['page.tsx'][0].rule, 'seo-multiple-h1');
+        assert.ok(res.data.violations['app/page.tsx']);
+        assert.strictEqual(res.data.violations['app/page.tsx'][0].rule, 'seo-multiple-h1');
       } finally {
         teardown(dir);
       }

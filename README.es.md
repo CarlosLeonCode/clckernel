@@ -4,7 +4,7 @@
 # 🤖 CLC Kernel (`clckernel`)
 
 [![npm version](https://img.shields.io/npm/v/clckernel.svg)](https://www.npmjs.com/package/clckernel)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![English](https://img.shields.io/badge/README-English-blue.svg)](./README.md)
 
 **El Motor Universal de Gobernanza Determinista para Agentes de IA & Orquestador AIUP.**
@@ -42,7 +42,7 @@ Los agentes de programación con IA (Cursor, Claude Code, Windsurf, Copilot) cod
 | Caso de Uso | Problema que Resuelve | Cómo lo Resuelve CLC Kernel |
 |---|---|---|
 | **1. Gobernanza de Coding Agents**<br>*(Cursor, Claude Code, Copilot)* | Los agentes programan por intuición ("vibe coding"), se saltan pruebas y rompen capas de arquitectura en backend y frontend. | Impone la **Regla #0** (Investigación -> SDD -> TDD Rojo a Verde -> Auditoría) y bloquea commits no conformes mediante el hook pre-commit (`--no-verify` lo omite; CI actúa como respaldo). |
-| **2. Arquetipos Agent-OS y Flujos de Dominio**<br>*(Bots autónomos, OS de marketing/ventas)* | Runtimes de agentes ejecutan acciones sin supervisión, alucinan métricas o desincronizan reglas en diferentes IDEs. | Provee **Gobernanza Dual-Layer** y guards para cualquier repositorio de agentes: marcadores Human-in-the-Loop explícitos en skills y playbooks (`check_hitl`), frontmatter de SKILL.md (`check_skills`), links relativos (`check_links`), placeholders olvidados (`check_placeholders`), archivos de datos JSON que parsean (`check_data_files`) y mirrors de reglas que apuntan a AGENTS.md (`check_symlinks`). Las reglas de dominio pertenecen al proyecto: los guards de `tools/guards/` se ejecutan en el hook y en el audit. |
+| **2. Arquetipos Agent-OS y Flujos de Dominio**<br>*(Agentes autónomos y runtimes de agentes)* | Runtimes de agentes ejecutan acciones sin supervisión, inventan datos o desincronizan reglas en diferentes IDEs. | Provee **Gobernanza Dual-Layer** y guards para cualquier repositorio de agentes: marcadores Human-in-the-Loop explícitos en skills y playbooks (`check_hitl`), frontmatter de SKILL.md (`check_skills`), links relativos (`check_links`), placeholders olvidados (`check_placeholders`), archivos de datos JSON que parsean (`check_data_files`) y mirrors de reglas que apuntan a AGENTS.md (`check_symlinks`). Las reglas de dominio pertenecen al proyecto: los guards de `tools/guards/` se ejecutan en el hook y en el audit. |
 | **3. Refactorizaciones y Migraciones Críticas** | Los agentes modifican archivos fuera del alcance acordado, introduciendo regresiones silenciosas. | Delimita el trabajo en una especificación local `sdds/{cambio}/spec.md`; el alcance es un protocolo que aplica el agente (ningún guard lo verifica). |
 | **4. Blindaje Pre-Commit y Shift-Left en CI/CD** | Fuga de credenciales, consultas N+1 en bucles y migraciones destructivas llegan a ramas remotas. | Ejecuta validaciones sin dependencias foráneas en el lenguaje nativo del stack antes de cada commit: guards basados en patrones en todos los stacks y guards con Python AST (capas, heurística N+1) en stacks Python. |
 
@@ -137,6 +137,7 @@ El agente ejecutará de forma autónoma el ciclo AIUP completo:
 4. **Fase Roja TDD:** Escribe un test de regresión que falle demostrando el requerimiento.
 5. **Implementación Verde:** Escribe el código mínimo necesario respetando el aislamiento de capas.
 6. **Compuerta de Auditoría:** Ejecuta `node tools/audit.js --change <nombre>` y emite el resumen de verificación (informe en `sdds/<nombre>/`).
+7. **Entrada del Journal:** Con `check_journal` instalado, ejecuta `npx clckernel journal <nombre>` y completa la entrada desde el SDD, commiteada con el cambio (ver [Entradas del journal](#journal)).
 
 ### 4️⃣ Paso 4: Verificación Determinística de Guards (Git Commit)
 ```bash
@@ -145,7 +146,7 @@ git commit -m "feat(auth): add user authentication endpoint"
 ```
 Los hooks pre-commit ejecutan automáticamente los guards instalados (por ejemplo Clean Architecture, Fuga de Secretos o Reversibilidad de Migraciones, según el stack). Cualquier violación queda **bloqueada por el hook pre-commit** (`--no-verify` lo omite; CI actúa como respaldo).
 
-El escaneo de secretos (`scan_secrets`, en todos los stacks) detecta claves privadas, tokens de AWS, Stripe, OpenAI, Anthropic, Google, Slack y GitHub, JWTs, asignaciones entre comillas de claves, secretos y contraseñas, y valores con nombre de secreto en archivos `.env` commiteados (se omiten `.env.example`, `.env.sample` y `.env.template`).
+El escaneo de secretos (`scan_secrets`, en todos los stacks) detecta claves privadas, tokens de AWS, Stripe, OpenAI, Anthropic, Google, Slack y GitHub, JWTs, asignaciones entre comillas de claves, secretos y contraseñas, y valores con nombre de secreto en archivos `.env` commiteados (se omiten `.env.example`, `.env.sample` y `.env.template`). Una línea que lleva el marcador `clckernel: allow-secret` (en un comentario de cualquier sintaxis) no se reporta; el marcador cubre solo esa línea. Para dejar fixtures de tests o ejemplos de documentación fuera del escaneo, use `guard_exclude` (ver [Configuración](#configuracion)).
 
 El hook se escribe en `.githooks/pre-commit` (y `core.hooksPath` apunta a `.githooks` en la configuración local de git del repositorio), o en `.husky/pre-commit` cuando Husky ya ejecuta los hooks del repositorio. `core.hooksPath` no se modifica cuando el directorio no es la raíz de un repositorio git o cuando otro gestor de hooks lo controla; en ese caso el bloque Next steps imprime el comando que activa el hook. El hook no enumera guards: llama a los orquestadores de auditoría (`node tools/audit.js --hook`, `python3 tools/audit.py --hook`, cada uno si está instalado) y luego a las herramientas externas del stack (linters, test runners) cuando están disponibles. Los orquestadores descubren todos los guards — los del kernel y los propios del proyecto, ya sea en la raíz de `tools/` (`check_*`, `scan_*`, `verify_*`, `*_guard`) o en `tools/guards/` — y ejecutan cada uno exactamente una vez, así que el hook de commit y `clckernel audit` siempre ejecutan el mismo conjunto.
 
@@ -153,7 +154,7 @@ El hook se escribe en `.githooks/pre-commit` (y `core.hooksPath` apunta a `.gith
 ```bash
 npx clckernel doctor
 ```
-Verifica `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, el hook de pre-commit, que cada script de guard cargue (JS) o parsee (Python) y los imports de los orquestadores de auditoría. No ejecuta los tests.
+Verifica `AGENTS.md`, `sdds/`, `docs/Journal/`, `tools/`, el hook de pre-commit, que cada script de guard cargue (JS) o parsee (Python) y los imports de los orquestadores de auditoría. No ejecuta los tests. Un `AGENTS.md` sin las reglas del kernel es un `[WARN]`, que no cambia el código de salida (no aparece con `update.exclude: [AGENTS.md]`).
 
 ---
 
@@ -174,6 +175,8 @@ Next steps
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
   5. Later, preview kernel updates with npx clckernel update --dry-run.
+  6. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:
+     npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>
 ```
 
 - Cuando el hook no está activo (sin repositorio git, en un subdirectorio del repositorio, o con
@@ -181,6 +184,9 @@ Next steps
   p. ej. `git init && git config core.hooksPath .githooks`, y luego el commit.
 - En una instalación full-stack o monorepo, el paso 1 agrega que el hook ejecuta las verificaciones de cada
   parte desde la raíz del repositorio.
+- Cuando el proyecto ya tenía su propio `AGENTS.md`, sin las reglas del kernel, el archivo se conserva y un primer
+  paso lo indica: `AGENTS.md.clckernel-new` contiene las reglas seguidas de tu texto, para revisarlo y reemplazar
+  `AGENTS.md`. Un archivo que solo contiene los bloques que genera Next.js recibe las reglas antes de ellos.
 - El paso 2 lista solo los mirrors que esta ejecución escribió o encontró al día. Un archivo con el mismo
   nombre que no es un symlink (por ejemplo, tu propio `CLAUDE.md`) se conserva, y ese agente lee tu archivo en
   lugar de `AGENTS.md`. Si no se escribió ningún mirror, el paso 2 indica usar un agente que lea `AGENTS.md`
@@ -206,9 +212,9 @@ Cada `AGENTS.md` generado termina con una sección **First session after install
    repite.
 
 La skill `clckernel_cli` también se activa en esa primera sesión. Los proyectos instalados antes de que
-existiera esta sección no la reciben con `update`: un `AGENTS.md` existente nunca se reescribe (update solo
-agrega la fila `clckernel update` a su tabla de comandos si falta). Para obtener la sección, cópiala del
-`AGENTS.md` de una instalación nueva.
+existiera esta sección no la reciben con `update`: update solo reescribe las secciones del kernel de un
+`AGENTS.md` existente (ver *AGENTS.md* en [Actualización de proyectos existentes](#actualizacion-de-proyectos-existentes)) y agrega la fila `clckernel update` a
+su tabla de comandos si falta. Para obtener la sección, cópiala del `AGENTS.md` de una instalación nueva.
 
 ---
 
@@ -226,6 +232,7 @@ CLC Kernel define una gramática de comandos en `AGENTS.md`, que los agentes lee
 | `clckernel doctor` | Diagnóstico | Ejecuta `npx clckernel doctor [dir]`: verifica AGENTS.md, sdds/, tools/, el hook de pre-commit y que los scripts de guards carguen. |
 | `clckernel commit <mensaje>` | Control de Versiones | Auditoría pre-flight, verificación de scope diff vs SDD y commit con Conventional Commits (cero atribución de IA). |
 | `clckernel guard create <nombre>` | Salvaguardas | Genera el scaffold de un nuevo script de guard en el lenguaje nativo del stack en `tools/guards/`; el hook de pre-commit y el audit ejecutan cada guard del proyecto (`tools/guards/*.js`/`*.py`, y los archivos `check_*`/`scan_*`/`verify_*` no gestionados en la raíz de `tools/`). |
+| `clckernel report-bug <resumen>` | Bug del Kernel | Cuando la causa raíz está en un archivo del kernel: nunca lo parchea en su proyecto; ofrece un workaround temporal en `.clckernel.yaml`, prepara un reporte del bug y explica el camino fork + pull request (o un issue), con su aprobación en cada paso hacia afuera. |
 | `clckernel update` | Mantenimiento | Actualización no destructiva: refresca herramientas core, skills y symlinks de IDEs sin sobreescribir SDDs, guards personalizados ni `.clckernel.yaml`. |
 | `clckernel start` | Configuración | Comando del agente: detecta el stack, propone el ciclo de vida AIUP e instala el arnés (`npx clckernel . --yes`) si falta; `.clckernel.yaml` es opcional y solo se escribe para ajustes distintos de los valores por defecto (mantener los valores por defecto escribe un archivo con solo un comentario). |
 
@@ -272,16 +279,164 @@ npx clckernel . --yes --dry-run
 `update` actualiza lo que el proyecto ya tiene; nunca agrega guards ni mirrors de IDE por su cuenta:
 - **Guards:** sólo se actualizan (y corre el hook) los guards del registro o presentes en `tools/`. Los
   guards nuevos de tu stack se listan como *available, not installed*; se agregan con `--add-guards` (desde
-  ahí quedan instalados y se actualizan). Un nombre desconocido falla con exit 1 y no escribe nada. Los
-  archivos de soporte (`_changes.js/.py`, los lectores de config `_config.js/.py`, `yaml.js`, `_yaml.py`, los
-  orquestadores de audit) siguen a los guards instalados.
+  ahí quedan instalados y se actualizan). `--add-guards` acepta cualquier guard incluido en el catálogo,
+  también uno que tu stack no instala (p. ej. `check_api_contracts`, `check_storybook`, `check_scope`):
+  update avisa que no es parte del stack detectado, lo registra en el registro (`extraGuards`) y lo actualiza
+  como a los demás. Un nombre fuera del catálogo (o una CLI externa) falla con exit 1 y no escribe nada. Los
+  archivos de soporte (`_changes.js/.py`, los lectores de config `_config.js/.py`, `yaml.js`, `_yaml.py`, el
+  escáner de código `_jscode.js`, los orquestadores de audit, `tools/package.json`) siguen a los guards instalados.
+- **Tecnologías detectadas desde la última corrida:** la única excepción. El registro guarda las
+  tecnologías detectadas en install/update (`technologies`); una que apareció después (un `Dockerfile`, un
+  `supabase/config.toml`, un cliente de datos o el SDK de MCP en un `package.json`) trae su guard, listado como
+  *added for newly detected technologies* (`--dry-run`: *would add*). Un registro de una versión anterior no
+  tiene la lista: ese update registra las tecnologías actuales como base y no agrega nada (sus guards se
+  listan como disponibles; agrégalos con `--add-guards`). Un guard que quitas sigue fuera.
+- **AGENTS.md:** las secciones del kernel son la tabla *Parts* y *Core AI Safeguards* de un `AGENTS.md`
+  full-stack o monorepo, o la sección *2. Core AI Safeguards (<stack>)* de un solo stack. Sus líneas siguen a
+  los guards instalados (un guard que quitaste no se promete; uno agregado con `--add-guards` se lista). El
+  registro guarda un sha256 de cada sección tal como la escribió el kernel (`agentsSections`). `update`
+  reescribe una sección solo si su texto conserva ese hash o ya es igual al texto nuevo. Si editaste una, o
+  una instalación anterior no guardó hash y el texto difiere, `AGENTS.md` queda como está y el archivo
+  refrescado se escribe al lado como `AGENTS.md.clckernel-new` para que lo fusiones (listado como protegido).
+  El resto de secciones nunca se toca, un documento sin esos encabezados no se toca, `update.exclude:
+  [AGENTS.md]` lo deja fuera por completo y `--dry-run` no escribe nada.
+- **Un `AGENTS.md` sin las reglas del kernel** (install y update): las reglas se reconocen por `RULE #0`, el
+  encabezado *Universal Command Interface* o la línea de firma del kernel, así que un documento reescrito cuenta
+  como que las tiene. Sin ninguna de las tres, un archivo que solo contiene bloques generados
+  `<!-- BEGIN:nextjs-… -->` recibe las reglas antes de los bloques; cualquier otro se conserva byte por byte, y las
+  reglas seguidas de su texto van a `AGENTS.md.clckernel-new`. `plan.agentsRules` en `--json` es `present` o
+  `missing`. Para mantener solo tu documento, inclúyelo en `update.exclude`.
 - **Mirrors:** un mirror que borraste (p. ej. `.cursor/rules/clckernel_context.mdc`) no se recrea; se reporta
   como *not present (skipped)*. Una instalación nueva los sigue creando todos.
-- **`.gitignore`:** una entrada cuya ruta git trackea (un mirror o la skill que commiteas) nunca se agrega, ni
-  en install ni en update; se reporta como *tracked, not ignored*.
+- **`.gitignore`:** una entrada cuya ruta git trackea (un mirror o la skill que commiteas, o `sdds/*` /
+  `openspec/*` cuando commiteas specs ahí; un `.gitkeep` solo no cuenta) nunca se agrega, ni en install ni en
+  update; se reporta como *tracked, not ignored*. Una línea que ya está en tu `.gitignore` no se edita.
 ```bash
 npx clckernel update . --add-guards check_skills,check_placeholders
 npx clckernel update . --add-guards all
+```
+
+### 🆕 Qué hay de nuevo desde tu versión
+El registro guarda la versión del kernel de la última instalación o actualización (`kernelVersion`). `update`
+lista cada guard incluido que salió después en una sección *New since <instalada> (<actual>)*, después de
+*available, not installed*: qué revisa, `[blocks commits]` cuando su nivel por defecto bloquea un commit,
+`(installed)` cuando el proyecto ya lo tiene, qué revisar antes de adoptarlo y el comando `--add-guards` que lo
+agrega. Nada se instala por su cuenta. Un registro sin `kernelVersion`, o un proyecto que ya está en la versión
+actual, no muestra esa sección.
+
+Para agentes, `--json` (con o sin `--dry-run`) imprime un solo objeto JSON en stdout en lugar del texto (sin
+banner ni colores): `contract` (`clckernel.update-plan/v1`), `success`, `dryRun`, `kernelVersion`
+(`installed`, `current`), `plan`, `whatsNew` (`name`, `since`, `checks`, `blocking`, `adopt`, `installed`,
+`inStack`, `command`), `warnings`, `preserved`, `retiredGuards`, `legacyCleanup` y `nextSteps`. Ante un
+error imprime `{ contract, success: false, error }` y sale con 1. El playbook de `update` corre
+`--dry-run --json`, revisa contigo cada guard nuevo y agrega solo los que apruebes.
+```bash
+npx clckernel update . --dry-run --json
+```
+
+<a id="journal"></a>
+### 📓 Entradas del journal (opcional: `check_journal`)
+`sdds/` está en `.gitignore`, así que el *por qué* de cada cambio se queda en la máquina que lo escribió. El
+journal es el registro commiteado: un archivo Markdown corto por cada cambio SDD auditado,
+`docs/Journal/<YYYY>/<YYYYMMDDTHHMMZ>-<cambio>.md` (timestamp UTC: los nombres se ordenan por fecha y dos ramas
+no chocan), con frontmatter `change:` y `date:` y cuatro secciones: `## Context`, `## Decision`,
+`## Alternatives`, `## Consequences`. No hay índice: un agente lista la carpeta del año y lee las entradas que
+tocan el área en la que trabaja. Los ADRs numerados que ya están en `docs/Journal/` quedan como están.
+
+`npx clckernel journal <cambio> [targetDir]` crea la entrada desde una plantilla (el nombre `<cambio>` sigue la
+regla de `audit --change`) y se niega si el cambio ya tiene una; vos o tu agente la completan desde el SDD.
+El guard `check_journal` no se instala por defecto: se agrega con
+`npx clckernel update . --add-guards check_journal`. Desde entonces, por cada `sdds/<cambio>/audit-receipt*.json`
+cuyo `commitHash` es el HEAD actual (el cambio auditado que estás por commitear), el hook bloquea el commit hasta
+que la entrada de ese cambio esté en el índice o en HEAD, y toda entrada staged bajo `docs/Journal/<YYYY>/` debe
+tener un nombre válido, su `change:`, las cuatro secciones y como máximo `journal.max_lines` líneas. Los
+receipts de otros commits se ignoran, así que adoptarlo no pide nada para los cambios anteriores; adoptalo entre
+cambios. Los receipts son locales: sin `sdds/` (CI, un clon nuevo) el guard se salta y lo dice.
+```bash
+npx clckernel journal add-cache .
+```
+
+<a id="risk-spec"></a>
+### 🧯 Los cambios de alto riesgo necesitan un spec (opcional: `check_risk_spec`)
+El Loop pide un spec en `sdds/` en cada tarea; `check_risk_spec` lo verifica en código para los cambios donde más
+importa. No se instala por defecto: se agrega con `npx clckernel update . --add-guards check_risk_spec`. En cada
+commit clasifica los archivos staged por su ruta:
+
+| Grupo de reglas | Rutas por defecto |
+|---|---|
+| CI | `.github/workflows/**`, `.gitlab-ci.yml`, `.circleci/**`, `Jenkinsfile`, `azure-pipelines.yml`, `bitbucket-pipelines.yml` |
+| migration | `**/migrations/**`, `**/alembic/versions/**`, `db/migrate/**`, `database/migrations/**`, `prisma/migrations/**` |
+| auth/payment | un nombre de carpeta o la raíz del nombre de archivo (lo que va antes del primer punto, sin distinguir mayúsculas) igual a `auth`, `authentication`, `oauth`, `login`, `session`, `sessions`, `password`, `passwords`, `payment`, `payments`, `billing` o `checkout`: `src/auth/token.js` y `src/session.ts` coinciden, `src/authority.js` no |
+| secrets file | `.env`, `.env.*` |
+| harness | la configuración del proyecto (`.clckernel.yaml` o un nombre anterior soportado), `.githooks/**`, `tools/guards/**` (también cuentan los archivos del kernel) |
+
+Cada archivo de alto riesgo debe estar nombrado en un archivo de spec (`sdds/*/01-spec.md` o `sdds/*/spec.md`,
+leídos del working tree): su ruta relativa al proyecto, o un prefijo de carpeta que termine en `/` y sea de alto riesgo por sí mismo (`db/migrate/`
+cubre `db/migrate/001_init.rb`; `src/` no cubre `src/auth/token.js`), escrito como ruta completa. Un spec cuenta solo si se modificó en el último commit o después, así que un spec
+viejo no cubre cambios posteriores (el mensaje lo nombra para que se actualice). Si no, el commit se bloquea y cada archivo se reporta
+con su grupo de reglas y el spec a crear; nunca se imprime el contenido de los archivos. Un cambio sin archivos de
+alto riesgo se salta. `risk.paths` reemplaza la clasificación, `risk.ignore` exime rutas y `risk.specs` cambia
+dónde se buscan los specs (ver [Configuración](#configuracion)).
+
+Lo que no hace: verifica que exista un spec que nombre el archivo, no que el spec sea bueno ni que una persona lo
+haya aprobado (un agente puede escribir un spec vacío; ese spec queda visible en `sdds/` para revisarlo). La
+vigencia se lee de la fecha de modificación de los archivos, que cambia al tocarlos. La clasificación se basa en rutas, así que el código de alto riesgo fuera de las rutas listadas no se detecta;
+`risk.paths` agrega las del proyecto. Solo corre al hacer commit: después del commit (CI, `audit` sobre el último
+commit) se salta y lo dice, porque los specs son locales.
+
+<a id="role-agents"></a>
+### 🤖 Agentes por rol (opcional: `--add-agents <tools|all>`)
+En un proyecto con clckernel, el agente que planifica suele implementar y buscar también. `npx clckernel update .
+--add-agents <claude,codex,copilot,cursor,gemini,opencode|all>` instala dos subagentes por cada herramienta
+nombrada, en la carpeta y el formato que esa herramienta documenta:
+
+| Herramienta | Archivos | Lo que el archivo hace cumplir a la herramienta |
+|---|---|---|
+| Claude Code (`claude`) | `.claude/agents/clckernel-{builder,explorer}.md` | builder en `sonnet` con `Read, Edit, Write, Glob, Grep, Bash` (sin `Agent`); explorer en `haiku` con `Read, Glob, Grep`, `omitClaudeMd: true` |
+| Cursor (`cursor`) | `.cursor/agents/clckernel-{builder,explorer}.md` | explorer `readonly: true`; ningún campo impide que el builder lance un subagente |
+| Gemini CLI (`gemini`) | `.gemini/agents/clckernel-{builder,explorer}.md` | explorer solo con `read_file` y `grep_search`; el builder hereda las herramientas; los subagentes no pueden lanzar subagentes |
+| Codex (`codex`) | `.codex/agents/clckernel-{builder,explorer}.toml` | explorer con la herramienta de shell apagada (`[features] shell_tool = false`). Codex no tiene sandbox de solo lectura para un subagente, así que su explorer es de solo lectura solo por instrucción; Codex delega solo cuando una instrucción lo pide (los playbooks lo hacen) |
+| GitHub Copilot (`copilot`) | `.github/agents/clckernel-{builder,explorer}.agent.md` | builder con `read, edit, search, execute` (sin `agent`); explorer con `read, search` |
+| OpenCode (`opencode`) | `.opencode/agents/clckernel-{builder,explorer}.md` | `mode: subagent`; el explorer niega `edit` y `shell`; el builder niega `subagent` |
+
+Todas reciben el mismo cuerpo: `clckernel-builder` implementa un SDD aprobado, recibido por ruta, con TDD, y
+toca solo los archivos de su `## Allowed files`; devuelve `NEEDS_CONTEXT` si el contrato es ambiguo y `BLOCKED`
+tras dos fallos en el mismo criterio, nunca commitea, nunca usa `--no-verify` y nunca edita archivos del kernel,
+y cierra con un reporte (estado, el comando de test y su salida, los archivos tocados, sus dudas).
+`clckernel-explorer` busca en modo de solo lectura, cita `path:line` y dice "not found" con dónde buscó. Esas
+reglas son instrucciones en todas las herramientas; solo la columna de arriba la hace cumplir la herramienta, y
+el hook de pre-commit sigue revisando cada commit.
+
+**Modelos.** Los archivos de Claude Code fijan `sonnet` y `haiku`. Los demás no fijan modelo: el subagente usa
+el modelo del agente principal, así que no hay ahorro de modelo, solo el contrato y un contexto limpio. Para
+elegir uno, se fija por herramienta en `.clckernel.yaml`; el update siguiente lo escribe en los archivos de esa
+herramienta (`model:` en Markdown, `model = "..."` en Codex), y el registry guarda lo escrito, así que el mismo
+config no se toma por una edición:
+```yaml
+agents:
+  models:
+    cursor: { builder: <id de modelo>, explorer: <id de modelo> }
+```
+clckernel no valida los ids y no mide el costo. La calidad la sostienen el spec, los tests y el hook de
+pre-commit, no el modelo.
+
+**Delegación.** Los playbooks `feature` y `fix` traen la tabla herramienta -> archivo: si la herramienta que los
+ejecuta tiene su archivo `clckernel-builder`, delega por nombre con la ruta del SDD aprobado, después corre los
+tests y lee el diff ella misma, y retoma la tarea ante `BLOCKED`; si no, implementa el SDD ella misma. Las
+secciones de contrato del SDD (`## Allowed files`, `## Do not load`), el reporte de cierre y `check_scope` (que,
+si el SDD tiene `## Allowed files`, lee solo esa sección) valen para todos los agentes. La documentación de Cursor
+dice que también lee `.claude/agents/` (con prioridad para `.cursor/agents/`): con solo `claude` instalado,
+Cursor podría cargar esos archivos; esto no está verificado aquí.
+
+El registry guarda las herramientas en `roleAgents` (p. ej. `["claude", "cursor"]`) y los updates siguientes
+refrescan sus archivos con la misma protección que cualquier archivo del kernel (uno editado se conserva y la
+versión nueva va a `*.clckernel-new`). Un archivo que el proyecto borró no se recrea, igual que un mirror borrado:
+`update` lo lista como salteado y `--add-agents <tool>` lo vuelve a instalar; una herramienta con sus dos archivos
+borrados sale de la lista. Un update sin el flag o una instalación nueva nunca los crean; `update` lista en
+*Available* las herramientas que faltan y `--json` informa `plan.roleAgents` (las instaladas) y
+`plan.roleAgentsSkipped`.
+```bash
+npx clckernel update . --add-agents claude,cursor
 ```
 
 ---
@@ -296,7 +451,7 @@ con `Invalid .clckernel.yaml: key "<key>" — <motivo>` (no se escribe nada, el 
 | Clave | Efecto | Por defecto | La lee |
 |---|---|---|---|
 | `rules` | Reglas regex propias (`name`, `pattern`, `message`, opcionales `severity`, `scope`, `exclude`) sobre los archivos cambiados | ninguna | `check_custom` |
-| `exclude_paths` | Globs que ningún guard basado en el diff evalúa (secretos, verificador TDD, reglas propias, …) | ninguno | `_changes.js/.py` |
+| `exclude_paths` | Globs que ningún guard basado en el diff evalúa (secretos, verificador TDD, reglas propias, …): todos los guards dejan de verlos; para silenciar un solo guard, prefiera `guard_exclude` | ninguno | `_changes.js/.py` |
 | `mirrors.list` | Mirrors de IDE (symlinks a `AGENTS.md`) que install crea y `check_symlinks` verifica | install: `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/clckernel_context.mdc`, `.github/copilot-instructions.md`, `.antigravity/rules.md`; `check_symlinks`: `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules` | install/update, `check_symlinks` |
 | `mirrors.required` | `true`: un mirror listado que falta hace fallar `check_symlinks` | `false` | `check_symlinks` |
 | `hitl.markers` | Regex (sin distinguir mayúsculas, una línea, fuera de bloques de código) que cuentan como marcador Human-in-the-Loop; reemplazan a los de por defecto | una línea `HITL:` o un encabezado `## Human checkpoint` / `## HITL` | `check_hitl` |
@@ -304,8 +459,25 @@ con `Invalid .clckernel.yaml: key "<key>" — <motivo>` (no se escribe nada, el 
 | `hitl.optOut` | `{ key, value }`: un archivo cuyo frontmatter tiene `key: value` queda exento | ninguno | `check_hitl` |
 | `update.exclude` | Globs relativos a la raíz que install y update nunca escriben, mueven ni borran; se listan como *excluded by config* | ninguno | install/update |
 | `tdd.code` | Globs extra que cuentan como código de producción (cualquier lenguaje), p. ej. tools en Python testeadas con tests JS | ninguno | `verify_tdd.js/.py` |
-| `tdd.ignore` | Globs que nunca cuentan como código de producción | ninguno | `verify_tdd.js/.py` |
+| `tdd.ignore` | Globs que quedan fuera del chequeo red→green, sean código o tests (p. ej. `e2e/**` para specs de otro runner); definir la clave reemplaza el default | código generado: `**/database.types.ts`, `**/*.generated.*`, `**/*.gen.*`, `**/__generated__/**`, `**/generated/**` | `verify_tdd.js/.py` |
 | `severities` | `{ <nombre del guard>: warning \| error }`: un guard que falla en `warning` se reporta (`WARN`, veredicto `PASSED_WITH_WARNINGS`) pero no bloquea; `error` bloquea aunque el guard reporte `level: 'warning'`. Un crash siempre bloquea | el nivel propio de cada guard (`error` salvo que reporte `warning`) | `audit.js` / `audit.py` (auditoría y hook de pre-commit) |
+| `guard_exclude` | `{ <nombre del guard>: [globs] }`: archivos cambiados que un solo guard nunca evalúa; los demás guards los siguen viendo. El nombre del guard es el de su archivo sin extensión (`scan_secrets`, `check_custom`, el nombre propio de un guard de `tools/guards/`); se acepta cualquier nombre | ninguno | `_changes.js/.py`, para el guard que nombran los orquestadores de auditoría (o una ejecución directa) |
+| `sql_migrations.paths` | Globs de los archivos de migración SQL; una carpeta configurada que existe también instala el guard | `**/supabase/migrations/**/*.sql` | `check_sql_migrations`, install/update |
+| `sql_migrations.schemas` | Esquemas cuyo `create table` necesita `enable row level security` en el mismo archivo | `public` | `check_sql_migrations` |
+| `sql_migrations.anon_roles` | Roles que no deben recibir `grant` de `insert` / `update` / `delete` / `all` | `anon` | `check_sql_migrations` |
+| `sql_migrations.severities` | `{ immutable, rls, search_path, anon_write, destructive }`: `error`, `warning` u `"off"` (entre comillas: un off sin comillas se rechaza) por regla | `destructive: warning`, el resto `error` | `check_sql_migrations` |
+| `query_efficiency.call_patterns` | Regex extra de llamadas a consultas (sobre el código sin comentarios ni texto literal), para cualquier archivo | ninguno (los presets siguen al cliente de datos del archivo) | `check_query_efficiency` |
+| `query_efficiency.severities` | `{ n_plus_one, unbounded_select }`: `error`, `warning` u `"off"` (entre comillas) | ambas `warning` (`n_plus_one` es una heurística; pon `error` para bloquear) | `check_query_efficiency` |
+| `mcp_contracts.contracts_modules` | Módulos (y sus subrutas) de los que deben importarse los esquemas de entrada de los tools; configurarlo activa `inline_schema` y `schema_source` | ninguno: cualquier esquema, inline o local, pasa | `check_mcp_contracts` |
+| `mcp_contracts.forbid_data_clients` | `true`: un archivo que registra tools no puede importar un cliente de datos | `false` | `check_mcp_contracts` |
+| `mcp_contracts.severities` | `{ missing_schema, inline_schema, schema_source, data_client }`: `error`, `warning` u `"off"` (entre comillas) | todas `error` | `check_mcp_contracts` |
+| `ui_reuse.primitives` | Globs de los primitivos de UI, exentos de las reglas de `<button>` / `<input>` / `<select>` crudos | `**/components/ui/**` | `check_ui_reuse` |
+| `journal.dir` | Carpeta de las entradas del journal (`<dir>/<YYYY>/<YYYYMMDDTHHMMZ>-<cambio>.md`), dentro del proyecto | `docs/Journal` | `check_journal`, `clckernel journal` |
+| `journal.max_lines` | Máximo de líneas de una entrada del journal (un entero positivo) | `80` | `check_journal` |
+| `risk.paths` | Globs de los archivos de alto riesgo; reemplazan la clasificación incorporada (regla `risk.paths`) | rutas de CI, migraciones, auth/pagos, archivos de secretos y harness (ver [Cambios de alto riesgo](#risk-spec)) | `check_risk_spec` |
+| `risk.ignore` | Globs que nunca se clasifican como alto riesgo | ninguno | `check_risk_spec` |
+| `risk.specs` | Globs de los archivos de spec, leídos del working tree; reemplazan los valores por defecto | `sdds/*/01-spec.md`, `sdds/*/spec.md` | `check_risk_spec` |
+| `agents.models` | `{ <tool>: { builder, explorer } }`: el modelo que `update` escribe en los archivos de agentes por rol de esa herramienta (`codex`, `copilot`, `cursor`, `gemini`, `opencode`; Claude Code mantiene `sonnet` / `haiku`). Los ids no se validan | ninguno: el archivo no fija modelo y el subagente usa el del agente principal | update (`--add-agents`) |
 
 ```yaml
 exclude_paths: ["vendor/**"]
@@ -320,7 +492,20 @@ tdd:
   code: ["tools/**/*.py"]
 severities:
   check_seo: warning
+guard_exclude:
+  scan_secrets: ["tests/**", "**/tests/**", "**/*.md"]
+sql_migrations:
+  severities: { destructive: "off" }
+mcp_contracts:
+  contracts_modules: ["@acme/contracts"]
 ```
+
+Prefiera `guard_exclude` a `exclude_paths` cuando un solo guard falla en falso sobre algunas rutas: con
+`exclude_paths: ["tests/**"]` el verificador TDD también dejaría de ver los cambios en los tests, mientras que
+`guard_exclude: { scan_secrets: ["tests/**"] }` deja las credenciales falsas de los fixtures de tests fuera
+solo del escaneo de secretos. Igual que `exclude_paths`, filtra los archivos cambiados que evalúa un guard, no
+el listado completo del repositorio contra el que algunos guards comprueban hechos (el destino de un enlace,
+un marcador de proyecto).
 
 Las claves que versiones anteriores aceptaban sin efecto alguno — `active_guards`, `phases`, `gate_mode`,
 `layers`, `scope` — se ignoran con un aviso de deprecación; borralas. Una clave desconocida de
@@ -342,23 +527,44 @@ instalar aplica de inmediato.
 | 🦀 **Rust** | `Cargo.toml` | `cargo test` | `cargo clippy`, `cargo audit`, Seguridad Estricta de Memoria, Verificador TDD Rojo→Verde (`cargo test`, tests de integración) |
 | 🐘 **Laravel** | `artisan` | Pest / PHPUnit | Análisis estático PHPStan, Verificador TDD Rojo→Verde (Pest / PHPUnit) |
 | 🎸 **Django** | `manage.py` | `pytest-django` | Ruff, Clean Architecture (Python AST), Heurística N+1 (Python AST), Verificador TDD Rojo→Verde (pytest) |
-| 🚀 **Astro** | `astro.config` | Playwright | Tokens Tailwind v4, Esquemas de Colección, A11y, Responsive, SEO |
+| 🚀 **Astro** | `astro.config` | Playwright | Tokens de Diseño, Esquemas de Colección, A11y, Responsive, SEO |
 | 🤖 **Agent-OS** | `skills/<nombre>/SKILL.md` (también `.agents/skills/`, `.claude/skills/`), `playbooks/` o `rules/` con Markdown; si el repo también tiene un stack de código, gana el stack de código | Tests de Contrato | AGENTS.md Dual-Layer, marcadores HITL (`check_hitl`), Skills (`check_skills`), Links (`check_links`), Placeholders (`check_placeholders`), Datos JSON (`check_data_files`), Mirrors (`check_symlinks`), Reglas propias (`check_custom`); guards del proyecto en `tools/guards/` |
 
 ### 🧱 Full-stack y monorepos
 
 Un repositorio puede tener varias partes de código. `clckernel` busca un stack en la raíz, en los directorios
-declarados como workspaces (`package.json#workspaces`, como lista o `{ packages }`, y `packages:` de
-`pnpm-workspace.yaml`) y en los directorios convencionales `frontend`, `backend`, `web`, `api`, `server`,
-`client`, `apps/*`, `services/*` y `packages/*` (hasta dos niveles; se omiten `node_modules`, `.git`,
-`vendor`, `dist` y `build`). Los patrones de workspace se interpretan como directorios literales o `dir/*`;
-otras formas de glob se ignoran.
+declarados como workspaces (`package.json#workspaces`, como lista o `{ packages }`, `packages:` de
+`pnpm-workspace.yaml`, `packages` de `lerna.json` y `use` de `go.work`) y en los directorios convencionales
+`frontend`, `backend`, `web`, `api`, `server`, `client`, `apps/*`, `services/*`, `packages/*` y `libs/*`
+(hasta tres niveles; se omiten `node_modules`, `.git`, `vendor`, `dist` y `build`). Los patrones de workspace
+se interpretan como directorios literales, segmentos `*` (`dir/*`, `dir/*/*`) o un `dir/**` final, que
+desciende hasta un directorio con un manifiesto de paquete; otras formas de glob se ignoran, igual que los
+nombres de directorio con caracteres distintos de letras, dígitos, `.`, `_` y `-` (p. ej. `@scope`).
 
 - **Una parte en la raíz:** se instala exactamente igual que un repositorio de un solo stack.
 - **Varias partes** (p. ej. Next.js en la raíz + `backend/` FastAPI, o `apps/web` + `apps/api`): el tipo de
   proyecto es `fullstack` (hay una parte en la raíz) o `monorepo` (solo subdirectorios). Dos stacks del mismo
   ecosistema en un directorio (p. ej. FastAPI y Django) siguen siendo una parte, y gana el primer adapter,
   como antes.
+- **Partes de librería:** un subdirectorio con un manifiesto de paquete que ningún adapter de framework
+  reconoce es una parte de librería de su ecosistema, y cuenta como parte por sí sola (un repositorio solo de
+  librerías es `monorepo`; Next.js en la raíz más `packages/ui` es `fullstack`):
+
+  | Parte | Manifiesto | Herramientas del hook (dentro de la parte) |
+  |---|---|---|
+  | `TypeScript Library` | `package.json` (o un `project.json` de Nx) + `tsconfig.json` | `tsc --noEmit` (su `node_modules/.bin/tsc`, o el de la raíz) |
+  | `JavaScript Library` | `package.json` o un `project.json` de Nx | ninguna: solo los guards JS |
+  | `Python Library` | `pyproject.toml`, `setup.py` o `setup.cfg` | `ruff`, `pytest` (el código 5, sin tests, pasa) |
+  | `PHP Library` | `composer.json` (sin `artisan`) | `vendor/bin/phpstan`, `vendor/bin/pest` o si no `vendor/bin/phpunit` |
+  | `Ruby Library` | `*.gemspec` o `Gemfile` (sin `config/routes.rb`) | `rubocop`, `rspec` (según `Gemfile.lock`), o si no Minitest con `rake test` |
+
+  Los módulos Go y los crates Rust ya son partes con sus propios adapters. La raíz nunca es una parte de
+  librería, así que un repositorio de un solo paquete se detecta como antes. Una `JavaScript Library` se
+  descarta cuando otra parte node (Next.js, Astro, una librería TypeScript) ya instala los guards JS, porque no
+  agrega nada, así que una raíz Next.js con paquetes JS simples en workspaces sigue siendo de un solo stack. Una
+  raíz Agent-OS cuyas únicas partes serían librerías sigue siendo Agent-OS. Un `Cargo.toml` raíz con
+  `[workspace]` es una sola parte: `cargo test` y `cargo clippy` en la raíz ya cubren los crates miembros, así
+  que los miembros no son partes aparte.
 - **Guards:** la unión de los guards de las partes se instala una vez en `tools/` de la raíz, con un
   orquestador de auditoría por lenguaje, y se ejecuta una vez desde la raíz.
 - **Herramientas externas** (ruff, pytest, tsc, …) se ejecutan dentro del directorio de su parte; si una no
@@ -388,9 +594,60 @@ corrida roja, así que un cambio en `src/` necesita un test de integración camb
 en `tdd.ignore`); Minitest corre con `ruby -Ilib -Itest`, no con `rails test`; Go se verifica por paquete; PHP
 asume los bin proxies de Composer 2.2+.
 
+<a id="guards-de-tecnologias"></a>
+#### Guards de tecnologías
+
+Install y `update` también buscan tecnologías en la raíz y en cada parte, y agregan su guard (JS, agnóstico
+del stack; aparece en el resumen de instalación y en AGENTS.md):
+
+| Tecnología | Se detecta por | Guard |
+|---|---|---|
+| Supabase / migraciones SQL | `supabase/config.toml`, o una carpeta configurada en `sql_migrations.paths` | `check_sql_migrations` |
+| Cliente de base de datos | `@supabase/supabase-js`, `drizzle-orm`, `@prisma/client`, `postgres` o `pg` en un `package.json` | `check_query_efficiency` |
+| Servidor MCP | `@modelcontextprotocol/sdk` en un `package.json` | `check_mcp_contracts` |
+| Celery, Redis, PostgreSQL (Python), Docker | dependencias Python, `redis.conf`, `Dockerfile`, `docker-compose.yml` | `celery_guard`, `redis_guard`, `postgres_guard`, `docker_guard` |
+
+- **`check_sql_migrations`** lee las migraciones cambiadas sentencia por sentencia (sin comentarios, literales
+  de texto ni cuerpos entre dólares; sin distinguir mayúsculas): una migración aplicada que se modifica, borra
+  o renombra (`immutable`; aplicada = presente en el merge-base con el upstream de la rama cuando lo tiene, si
+  no en BASE, así que una migración que solo commiteaste localmente aún puede cambiar); un `create table` en un esquema revisado sin `enable row level
+  security` en el mismo archivo (`rls`); una función o procedimiento `security definer` sin `set search_path`
+  en su `create` ni en un `alter function … set search_path` posterior (`search_path`); `insert`/`update`/`delete`/`all` otorgado a un rol anónimo, incluido `alter default
+  privileges` (`anon_write`); `drop table` / `drop [column]`, con el objeto nombrado (`destructive`, un
+  warning). Los nombres sin esquema se resuelven al primer esquema del último `set search_path` del archivo
+  (public si no hay); los identificadores entre comillas conservan mayúsculas (`"Items"` no es `items`). No ve:
+  SQL armado en cadenas de `EXECUTE`, RLS habilitado en otra migración.
+- **`check_query_efficiency`** (la contraparte JS/TS de `check_db_efficiency`) lee los archivos JS/TS cambiados
+  cuyo `package.json` más cercano (o el de la raíz) depende de un cliente: una consulta con `await` en el cuerpo
+  de un `for` / `for…of` / `for await` / `while` / `do`, o cualquier consulta en un callback `.forEach(` /
+  `.map(async` / `.flatMap(async`, es un warning N+1 (una heurística: pon
+  `query_efficiency.severities.n_plus_one: error` para bloquear); una sentencia que pagina (`.range(`,
+  `.offset(`, `.skip(`, `skip` / `offset` / `cursor`, `OFFSET` en SQL) y una llamada dentro de una función
+  definida en el cuerpo del bucle (un handler registrado por ruta) no son N+1. Las sentencias terminan en `;` o
+  en un salto de línea que no las continúa; `.select('*')` de supabase-js sin `.limit(` / `.range(` /
+  `.single(` / `.maybeSingle(` es un warning. Llamadas: supabase-js `.from(…).select|insert|update|upsert|delete(`
+  y `.rpc(`; drizzle `db.`/`tx.` `select|insert|update|delete|execute(` y `db.query.<t>.findMany|findFirst(`;
+  prisma `prisma.<modelo>.<operación>(`; postgres `` sql`…` ``; pg `client|pool|db.query(`. Omite tests y tipos
+  generados (los globs por defecto de `tdd.ignore`). Falsos positivos conocidos: un bucle de pocas vueltas
+  fijas, una llamada por lotes que es una sola consulta. No ve: un helper de consulta llamado dentro de un
+  bucle, una consulta dentro de un callback que no sea `.forEach` / `.map` / `.flatMap` en un bucle, un cliente
+  con otro nombre de variable, `.select()` sin argumentos.
+- **`check_mcp_contracts`** lee los archivos JS/TS cambiados de paquetes que dependen del SDK de MCP. Un registro
+  es `<x>.registerTool("nombre", { inputSchema, … }, cb)` (la API actual del SDK, verificada contra
+  `@modelcontextprotocol/sdk` 1.32) o el obsoleto `<x>.tool("nombre", …, cb)`. Otras librerías también tienen un
+  `.tool(…)`, así que esa llamada cuenta según su último argumento: una función inline cuenta en cualquier archivo,
+  un literal nunca, y cualquier otra cosa (un handler pasado por nombre, `wrap(handler)`) solo en un archivo que
+  importa de `@modelcontextprotocol/`. Por defecto solo exige un esquema de entrada por tool (`missing_schema`). Con `mcp_contracts.contracts_modules` configurado, un esquema inline
+  (`z.object(…)`, `z.*`, un shape con miembros zod) falla (`inline_schema`) y un identificador de esquema no
+  importado de esos módulos falla (`schema_source`); con `mcp_contracts.forbid_data_clients: true`, un archivo
+  que registra tools e importa un cliente de datos (incluidos imports solo de tipos) falla (`data_client`). No sigue: un objeto de configuración pasado
+  como variable, un esquema reexportado por un módulo local, un `.tool("nombre", handler)` sobre un servidor recibido
+  de otro archivo (sin import del SDK en este).
+
 Fuera de alcance: Agent-OS como parte de un monorepo, repositorios git anidados o submódulos, elegir partes
-manualmente en el prompt interactivo ("Elegir otro stack" instala un solo stack) y los workspaces de
-Go/Cargo/Composer (sus partes solo se detectan por los directorios convencionales).
+manualmente en el prompt interactivo ("Elegir otro stack" instala un solo stack) y los path repositories de
+Composer (las partes PHP solo se detectan por workspaces de otras herramientas y los directorios
+convencionales).
 
 ---
 
@@ -399,14 +656,38 @@ Go/Cargo/Composer (sus partes solo se detectan por los directorios convencionale
 
 - **Windows no está probado.** El hook de pre-commit es un script de shell (`#!/usr/bin/env bash`, o `sh`
   con Husky): en Windows necesita un bash/sh como Git Bash.
-- **La configuración propia de lint-staged / ESLint puede analizar los archivos del arnés en `tools/`.** Los
-  archivos del kernel están listados en `tools/.clckernel-managed.json`; conviene excluir `tools/` (o esas rutas)
-  en la configuración del linter.
+- **Los archivos del kernel se declaran ante tus linters; los formatters no están cubiertos.** Cada archivo JS y
+  Python que el kernel escribe en `tools/` empieza con pragmas de archivo: `/* eslint-disable */` (ESLint,
+  oxlint), `// biome-ignore-all lint:` (Biome 2) y `// @ts-nocheck` (TypeScript `checkJs`); `# ruff: noqa`,
+  `# flake8: noqa`, `# pylint: skip-file`, `# mypy: ignore-errors`, `# isort: skip_file` y `# fmt: off`
+  (black, ruff format). La configuración del linter no necesita ignorar `tools/`, y `tools/guards/` (tu código)
+  se sigue analizando. Huecos: Prettier y el formatter de Biome no tienen exclusión por archivo, así que si formatean
+  `tools/` agregá las rutas de `tools/.clckernel-managed.json` a `.prettierignore` / `files.includes` de Biome;
+  ESLint 9 reporta como warning un `eslint-disable` general que no suprime nada y `eslint --fix` (p. ej. desde lint-staged) lo
+  borra (solo
+  cuando tu configuración no reporta nada en ese archivo); `PGH004` de ruff (incluida en `ALL`) reporta el
+  `noqa` general.
+- **Proyectos con `"type": "module"`.** Los guards corren como CommonJS sea cual sea el tipo de módulo del
+  proyecto: cuando install o update ponen un archivo JS en `tools/`, también escriben `tools/package.json`
+  (`{ "type": "commonjs" }`), un archivo del kernel listado en el registro. Un `tools/package.json` propio se
+  conserva (la versión del kernel va a `tools/package.json.clckernel-new`); si el tuyo declara
+  `"type": "module"`, `npx clckernel doctor` falla el check *tools/ JS runs as CommonJS* y te dice qué cambiar.
+  Los guards del proyecto en `tools/guards/` también son CommonJS.
 - **Tests unitarios inline de Rust** (`#[cfg(test)]`): no se pueden separar para la corrida roja; ver
   [Rojo→Verde en Go, Rust, Ruby y PHP](#rojo-verde-otros-stacks).
-- **Las instalaciones existentes conservan su `AGENTS.md`.** `update` nunca lo reescribe, así que la sección
-  *First session after install* y otros cambios de la plantilla llegan solo a instalaciones nuevas; cópialos a
-  mano si los quieres.
+- **Las instalaciones existentes conservan casi todo su `AGENTS.md`.** `update` solo refresca la tabla de
+  partes y las listas de salvaguardas (sección 2), y solo mientras no las edites, así que la sección *First session after install* y otros
+  cambios de la plantilla llegan solo a instalaciones nuevas; cópialos a mano si los quieres.
+- **Los guards de tecnologías son heurísticas sobre el texto**, no parsers: ver
+  [Guards de tecnologías](#guards-de-tecnologias) para lo que cada uno no ve. Son guards JS, así que un stack
+  solo Python con Supabase necesita Node al hacer commit (lo tiene: la CLI corre con npx).
+- **Los guards de frontend buscan etiquetas en el texto del archivo, no en la página renderizada.** `check_a11y`,
+  `check_performance`, `check_seo`, `check_ui_reuse` y `check_responsive` dejan fuera las etiquetas dentro de
+  comentarios, strings, templates y regex, y omiten los archivos de test y generados. Los dos últimos también revisan
+  nombres de clases (`bg-red-500`, `w-[900px]`), que solo dejan fuera en los comentarios. Cuando un archivo no se puede
+  leer así (por ejemplo, un elemento que nunca se cierra), se revisa todo su texto, así que puede reportarse una
+  etiqueta de un comentario. `check_seo` reporta más de un `<h1>` en un archivo de página como advertencia: no
+  distingue las ramas de una condición.
 - **Windsurf no tiene mirror por defecto.** Incluye `.windsurfrules` en `mirrors.list` antes de instalar; en una
   instalación existente `update` no agrega mirrors, así que créalo tú (`ln -s AGENTS.md .windsurfrules`).
 - **Los linters y test runners externos solo corren cuando están disponibles.** El hook ejecuta cada uno (tsc,
@@ -482,9 +763,12 @@ CLC Kernel se enfoca estrictamente en gobernanza y opera con **cero dependencias
 | **SSOT** *(Single Source of Truth / Única Fuente de Verdad)* | Principio de gobernanza centralizada donde `AGENTS.md` funciona como la ley única, proyectándose a los archivos de reglas de los agentes de IA (`CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/clckernel_context.mdc`, `.github/copilot-instructions.md`, `.antigravity/rules.md`; configurable con `mirrors.list`) mediante symlinks del sistema de archivos. |
 | **Recibo de Auditoría** *(Audit Receipt)* | Artefacto JSON inmutable y legible por máquina (`audit-receipt.json`) producido por el motor de auditoría con la marca de tiempo, hash del commit, veredictos por cada lente y metadatos de compatibilidad RDD para Gentle AI. |
 | **ADR** *(Architectural Decision Record)* | Documento estandarizado bajo `docs/Journal/` que captura decisiones arquitectónicas clave, contexto histórico, alternativas evaluadas y consecuencias. |
-| **Agent-OS** | Arquetipo de sistema operativo para flujos de agentes y dominios no técnicos (por ejemplo: Marketing OS, Content Ops, Research OS) compuesto por skills, playbooks, reglas, prompts y templates, gobernado por un AGENTS.md de dos capas, checkpoints HITL explícitos y guards de documentos (frontmatter de skills, links, placeholders). |
+| **Agent-OS** | Arquetipo de sistema operativo para flujos de agentes y dominios no técnicos (por ejemplo: Research OS, Support Ops, Operations OS) compuesto por skills, playbooks, reglas, prompts y templates, gobernado por un AGENTS.md de dos capas, checkpoints HITL explícitos y guards de documentos (frontmatter de skills, links, placeholders). |
 
 ---
+
+### ¿Encontró un bug en CLC Kernel?
+Si el problema está en un guard del kernel, el hook, los orquestadores de auditoría, la CLI o la skill (no en su código ni en sus propios guards), pídale a su agente `clckernel report-bug <resumen>`. No parchea el archivo del kernel en su proyecto (`update` conservaría la edición y la corrección nunca llegaría al kernel); ofrece un workaround temporal en `.clckernel.yaml` (`severities`, `exclude_paths`, `update.exclude`, `tdd.ignore`), redacta un reporte con una reproducción mínima y explica cómo corregirlo en el origen: haga un fork del repositorio, ábralo con su propio agente de IA (Claude Code, Antigravity, Cursor, Copilot, Gemini…) y envíe un pull request, o abra un [issue](https://github.com/CarlosLeonCode/clc_forge/issues). Nunca hace un fork, un push ni abre nada sin su aprobación. Consulte [CONTRIBUTING.md](CONTRIBUTING.md#found-a-bug-while-using-clc-kernel-in-your-project).
 
 ## 🤝 Contribuciones y Comunidad
 Las contribuciones son bienvenidas. Consulte estos documentos (en inglés):
@@ -496,4 +780,15 @@ Las contribuciones son bienvenidas. Consulte estos documentos (en inglés):
 
 <a id="licencia"></a>
 ## 📄 Licencia
-MIT © [CarlosLeonCode](https://github.com/carlosleoncode) — consulte [LICENSE](LICENSE).
+Copyright © 2025-2026 [CarlosLeonCode](https://github.com/carlosleoncode). Consulte [NOTICE](NOTICE).
+
+- **El kernel es AGPL-3.0-only.** La CLI, su código fuente y este repositorio se distribuyen bajo la GNU Affero
+  General Public License v3 únicamente; consulte [LICENSE](LICENSE).
+- **Los archivos instalados en su proyecto se usan bajo la licencia de su proyecto.** Los guards, el hook,
+  `AGENTS.md`, la configuración y los archivos de la skill que CLC Kernel escribe en su proyecto pueden usarse,
+  modificarse y distribuirse como parte de ese proyecto bajo sus propios términos, según la
+  [Installed Files Exception](LICENSE-EXCEPTION.md).
+- **El nombre y el logotipo son marcas.** Su uso se rige por [TRADEMARKS.md](TRADEMARKS.md); los forks deben
+  usar su propio nombre y logotipo.
+
+Las versiones hasta la 2.0.4 inclusive se publicaron bajo la licencia MIT y siguen disponibles bajo MIT.

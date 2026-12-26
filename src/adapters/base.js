@@ -6,7 +6,9 @@
 
 const path = require('path');
 const { currentIO } = require('../io');
-const { FIRST_SESSION_SECTION } = require('../onboarding');
+const { provideAgentsMd } = require('../agents-md');
+const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('../onboarding');
+const { renderSafeguards } = require('../safeguards');
 
 class BaseAdapter {
   constructor(name, projectType, testRunner) {
@@ -19,7 +21,12 @@ class BaseAdapter {
     return false;
   }
 
-  getSafeguards() {
+  /**
+   * The stack's safeguard lines of AGENTS.md section 2.
+   * @param {string} [styling] - The config's (or part's) detected styling
+   * @returns {string[]}
+   */
+  getSafeguards(styling) {
     return [];
   }
 
@@ -41,7 +48,7 @@ class BaseAdapter {
     // so this generic law file is never written alongside (or over) theirs.
     const skipAgentsMd = !!(config && config.skipAgentsMd);
 
-    // Every write goes through the active io session (sdds/safe-update).
+    // Every write goes through the active io session.
     const io = currentIO(targetDir);
 
     // 1. Create docs/ and sdds/
@@ -84,17 +91,12 @@ Forged by **CLC Kernel: The AI Agent Governance Engine**.
 8. **PR** — Generate PR body.
 
 ## 2. Core AI Safeguards (${this.name})
-${this.getSafeguards().map(s => `- ${s}`).join('\n')}
+${renderSafeguards(this.getSafeguards(config && config.styling), config && config.techTools, null).map(s => `- ${s}`).join('\n')}
 
+${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
-    // Guard: never overwrite a project-customized AGENTS.md.
-    if (skipAgentsMd) {
-      return;
-    }
-    const agentsPath = path.join(targetDir, 'AGENTS.md');
-    if (!io.exists(agentsPath)) {
-      io.writeFile(agentsPath, agentsContent);
-    }
+    // A project's own AGENTS.md is never overwritten.
+    if (!skipAgentsMd) provideAgentsMd(io, targetDir, agentsContent);
   }
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Modular Audit Orchestrator — JS
- * The single place that decides which guards run (sdds/unified-discovery):
+ * The single place that decides which guards run:
  * `clckernel audit` and agents run it, the pre-commit hook runs it with --hook.
  * Same discovery, same guards, each exactly once:
  *   - top-level tools/ guards: check_*, scan_*, verify_* or *_guard, .js/.py;
@@ -11,9 +11,11 @@
  * A top-level guard of this language that exports a function is called in
  * process; every other guard runs as a process (exit code decides, a JSON
  * result is optional). A guard listed in the managed registry but missing on
- * disk fails the run. Results are grouped into 4 lenses.
+ * disk fails the run. Results are grouped into 4 lenses. Every guard runs with
+ * CLCKERNEL_GUARD set to its file name without extension, so the snapshot
+ * helpers (_changes) apply that guard's `guard_exclude` from .clckernel.yaml.
  *
- * CLI (sdds/audit-cli): audit.js [targetDir] [--hook] [--change <name>] [--staged]
+ * CLI: audit.js [targetDir] [--hook] [--change <name>] [--staged]
  *   (none)           print the 4-lens summary; write nothing
  *   --change <name>  also write sdds/<name>/05-audit-report.md and
  *                    audit-receipt.json (<name>: one safe path segment);
@@ -32,7 +34,6 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const REPO_ROOT = path.resolve(__dirname, '..');
 const LENSES = ['correctness', 'security', 'architecture', 'performance'];
 const PROJECT_GUARD_RUNNERS = { '.js': process.execPath, '.py': 'python3' };
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -41,6 +42,7 @@ const SIBLING = { ext: '.py', orchestrator: 'audit.py' };
 const REGISTRY_FILE = '.clckernel-managed.json';
 const USAGE = 'usage: audit.js [targetDir] [--hook] [--change <name>] [--staged]';
 const CHANGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const GUARD_ENV = 'CLCKERNEL_GUARD'; // read by _changes.currentGuard()
 
 /**
  * Runs a Python guard that defines check() (module contract) as a process:
@@ -84,6 +86,7 @@ const LENS_MAP = {
   redis_guard: 'security',
   celery_guard: 'security',
   postgres_guard: 'security',
+  check_risk_spec: 'security',
   // Architecture
   check_architecture: 'architecture',
   check_custom: 'architecture',
@@ -107,7 +110,9 @@ function getLensForGuard(guardName) {
     const { lensFor } = require('../src/catalog');
     const lens = lensFor(guardName);
     if (lens) return lens;
-  } catch {}
+  } catch {
+    // src/catalog.js exists only inside the kernel package: use LENS_MAP.
+  }
   return LENS_MAP[guardName] || 'architecture';
 }
 
@@ -148,7 +153,7 @@ function discoverGuards(toolsDirParam) {
 }
 
 /**
- * Project guards (sdds/domain-agnostic, decision 3): every *.js and *.py file
+ * Project guards: every *.js and *.py file
  * in tools/guards/, alphabetical.
  * @param {string} toolsDir - The project's tools/ directory
  * @returns {string[]} Absolute paths
@@ -196,7 +201,7 @@ function definesCheck(file) {
 }
 
 /**
- * The guards this orchestrator runs (sdds/unified-discovery), in order:
+ * The guards this orchestrator runs, in order:
  * top-level guards, then tools/guards/*. Each entry says how it runs:
  *   'module'  — a top-level .js guard that exports a function: in process;
  *   'process' — any other guard of a language this orchestrator owns.
@@ -212,8 +217,8 @@ function planGuards(toolsDir) {
   const top = regularFiles(toolsDir).filter(f => isGuardFile(f) && exts.has(path.extname(f)));
   for (const name of top) {
     const file = path.join(toolsDir, name);
-    const module = path.extname(name) === OWN_EXT && exportsModule(file);
-    plan.push({ file, label: name, mode: module ? 'module' : 'process' });
+    const inProcess = path.extname(name) === OWN_EXT && exportsModule(file);
+    plan.push({ file, label: name, mode: inProcess ? 'module' : 'process' });
   }
   for (const file of discoverProjectGuards(toolsDir).filter(f => exts.has(path.extname(f)))) {
     plan.push({ file, label: `guards/${path.basename(file)}`, mode: 'process' });
@@ -244,7 +249,9 @@ function parseGuardJson(stdout) {
     try {
       const value = JSON.parse(candidate);
       if (value && typeof value === 'object' && !Array.isArray(value)) return value;
-    } catch {}
+    } catch {
+      // Not JSON: try the next candidate.
+    }
   }
   return null;
 }
@@ -272,7 +279,8 @@ function runProjectGuard(guardPath, targetDir) {
   const fallbackName = path.basename(guardPath, ext);
   const moduleContract = ext === '.py' && definesCheck(guardPath);
   const args = moduleContract ? ['-c', PY_MODULE_RUNNER, guardPath] : [guardPath];
-  const res = spawnSync(PROJECT_GUARD_RUNNERS[ext], args, { cwd: targetDir, encoding: 'utf-8', maxBuffer: MAX_BUFFER });
+  const env = { ...process.env, [GUARD_ENV]: fallbackName };
+  const res = spawnSync(PROJECT_GUARD_RUNNERS[ext], args, { cwd: targetDir, encoding: 'utf-8', maxBuffer: MAX_BUFFER, env });
   const fallbackLens = getLensForGuard(fallbackName);
   if (res.error) {
     return {
@@ -313,13 +321,26 @@ function runProjectGuard(guardPath, targetDir) {
 }
 
 /**
- * Run a single guard module with try/catch.
+ * Run a single guard module with try/catch, with CLCKERNEL_GUARD naming it
+ * (restored afterwards; the plan runs guards one at a time).
  * @param {string} guardPath - Absolute path to the guard script
  * @param {string} targetDir - Directory to scan
  * @returns {object} Result from the guard, or a FAILED result if it cannot run
  */
 async function runGuard(guardPath, targetDir) {
   const guardName = path.basename(guardPath, '.js');
+  const previous = process.env[GUARD_ENV];
+  process.env[GUARD_ENV] = guardName;
+  try {
+    return await callGuard(guardPath, guardName, targetDir);
+  } finally {
+    if (previous === undefined) delete process.env[GUARD_ENV];
+    else process.env[GUARD_ENV] = previous;
+  }
+}
+
+/** Loads the guard module and calls its exported function (runGuard's body). */
+async function callGuard(guardPath, guardName, targetDir) {
   const lens = getLensForGuard(guardName);
   try {
     const mod = require(guardPath);
@@ -381,7 +402,7 @@ function violationLines(result) {
   return lines;
 }
 
-// ── Result levels (sdds/audit-cli) ───────────────────────────────────────────
+// ── Result levels ───────────────────────────────────────────
 
 /** A guard that ran and did not pass (skipped guards never fail). */
 const isFailed = (r) => !r.skipped && r.exitCode !== 0;
@@ -544,13 +565,17 @@ function generateReceipt(results, targetDir) {
   try {
     const { execSync } = require('child_process');
     commitHash = execSync('git rev-parse HEAD', { cwd: targetDir, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf-8' }).trim();
-  } catch {}
+  } catch {
+    // Not a git repository or no commit yet: keep 'UNKNOWN'.
+  }
 
   try {
     const { execSync } = require('child_process');
     execSync('which gentle-ai', { stdio: 'ignore' });
     gentleAiDetected = true;
-  } catch {}
+  } catch {
+    // gentle-ai is not installed.
+  }
 
   return {
     $schema: 'https://clckernel.dev/schemas/audit-receipt.v1.json',
@@ -773,6 +798,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  main, parseArgs, reportNames, applyLevels, discoverGuards, discoverProjectGuards, planGuards, isGuardFile,
+  CHANGE_NAME, main, parseArgs, reportNames, applyLevels, discoverGuards, discoverProjectGuards, planGuards, isGuardFile,
   runGuard, runProjectGuard, generateReceipt,
 };

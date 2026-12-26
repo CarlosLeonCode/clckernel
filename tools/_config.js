@@ -16,10 +16,35 @@
  *   hitl.optOut       { key, value }: a file whose frontmatter has key: value is exempt
  *   update.exclude    globs install/update never write
  *   tdd.code          extra globs verify_tdd counts as production code
- *   tdd.ignore        globs verify_tdd never counts as production code
+ *   tdd.ignore        globs verify_tdd never counts as production code (default:
+ *                     GENERATED_FILES, generated code; setting the key replaces them)
  *   severities        { <guard name>: warning | error }: the level of a failing
  *                     guard in the audit orchestrators (warning = reported,
  *                     not blocking; a crash is always an error)
+ *   guard_exclude     { <guard name>: [globs] }: paths that one guard never
+ *                     evaluates (_changes); other guards still see them
+ *   sql_migrations    check_sql_migrations: paths (globs of the migration files),
+ *                     schemas (where a table needs row level security),
+ *                     anon_roles (roles that must get no write grant) and
+ *                     severities { <rule>: error | warning | off }
+ *   query_efficiency  check_query_efficiency: call_patterns (extra regexes
+ *                     of query calls) and severities { <rule>: ... }
+ *   mcp_contracts     check_mcp_contracts: contracts_modules (modules tool
+ *                     input schemas come from), forbid_data_clients and
+ *                     severities { <rule>: ... }
+ *   ui_reuse          check_ui_reuse: primitives (globs of the UI primitives,
+ *                     exempt from the raw-element rules)
+ *   journal           check_journal and `clckernel journal`: dir (the folder of the
+ *                     entries, inside the project; default docs/Journal) and
+ *                     max_lines (the most lines an entry may have; default 80)
+ *   risk              check_risk_spec: paths (globs of the high-risk files, null =
+ *                     the built-in classification), ignore (globs never high risk)
+ *                     and specs (globs of the spec files, null = sdds/*\/01-spec.md
+ *                     and sdds/*\/spec.md)
+ *   agents.models     { <tool>: { builder: <id>, explorer: <id> } }: the model
+ *                     `clckernel update` writes into that tool's role agent file
+ *                     (codex, copilot, cursor, gemini, opencode; none = the
+ *                     file sets no model and the tool uses the main agent's)
  *
  * Removed keys (no effect) produce a deprecation warning; unknown top-level
  * keys a warning; an invalid value throws ConfigError naming file and key.
@@ -32,8 +57,52 @@ const { parseYaml, globToRegex } = require('./yaml.js');
 // Lookup order: the canonical name first, then older names kept for compatibility.
 const CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-forge.yml'];
 
-const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities'];
+const KEYS = ['rules', 'exclude_paths', 'mirrors', 'hitl', 'update', 'tdd', 'severities', 'guard_exclude', 'sql_migrations', 'query_efficiency', 'mcp_contracts', 'ui_reuse', 'journal', 'risk', 'agents'];
 const LEVELS = ['error', 'warning'];
+/** Levels of one rule of a guard (its section's `severities`): 'off' disables the rule. */
+const RULE_LEVELS = ['error', 'warning', 'off'];
+
+/**
+ * Generated code verify_tdd never counts as production code unless the
+ * project sets tdd.ignore: Supabase CLI
+ * types, codegen outputs (*.generated.*, *.gen.*) and generated directories.
+ */
+const GENERATED_FILES = [
+  '**/database.types.ts', '**/*.generated.*', '**/*.gen.*', '**/__generated__/**', '**/generated/**',
+];
+
+/**
+ * Settings of the generic guards: each section's
+ * defaults, and the rules its `severities` sub-key accepts with their level.
+ */
+const GUARD_SECTIONS = {
+  sql_migrations: {
+    defaults: { paths: ['**/supabase/migrations/**/*.sql'], schemas: ['public'], anon_roles: ['anon'] },
+    rules: { immutable: 'error', rls: 'error', search_path: 'error', anon_write: 'error', destructive: 'warning' },
+  },
+  query_efficiency: {
+    defaults: { call_patterns: [] },
+    rules: { n_plus_one: 'warning', unbounded_select: 'warning' },
+  },
+  mcp_contracts: {
+    defaults: { contracts_modules: [], forbid_data_clients: false },
+    rules: { missing_schema: 'error', inline_schema: 'error', schema_source: 'error', data_client: 'error' },
+  },
+  ui_reuse: {
+    defaults: { primitives: ['**/components/ui/**'] },
+    rules: {},
+  },
+};
+
+/** Defaults of the journal key (check_journal, `clckernel journal`). */
+const JOURNAL_DEFAULTS = { dir: 'docs/Journal', max_lines: 80 };
+
+/**
+ * agents.models: the tools whose role agent file can carry a configured model
+ * (Claude Code's files keep their own aliases) and the roles of each file.
+ */
+const AGENT_MODEL_TOOLS = ['codex', 'copilot', 'cursor', 'gemini', 'opencode'];
+const AGENT_ROLES = ['builder', 'explorer'];
 
 /** Keys earlier releases documented that never had an effect, with the reason. */
 const DEPRECATED_KEYS = {
@@ -71,8 +140,16 @@ function defaultConfig() {
     mirrors: { list: null, required: false },
     hitl: { markers: null, paths: null, optOut: null },
     update: { exclude: [] },
-    tdd: { code: [], ignore: [] },
+    tdd: { code: [], ignore: [...GENERATED_FILES] },
     severities: {},
+    guard_exclude: {},
+    ...Object.fromEntries(Object.entries(GUARD_SECTIONS).map(([key, { defaults, rules }]) => [
+      key,
+      { ...JSON.parse(JSON.stringify(defaults)), severities: { ...rules } },
+    ])),
+    journal: { ...JOURNAL_DEFAULTS },
+    risk: { paths: null, ignore: [], specs: null },
+    agents: { models: {} },
   };
 }
 
@@ -132,12 +209,100 @@ function validateSeverities(value, file) {
   return out;
 }
 
+/** guard_exclude: a mapping of guard name -> globs that guard never evaluates. */
+function validateGuardExclude(value, file) {
+  if (value === undefined || value === null) return {};
+  if (!isMapping(value)) {
+    throw new ConfigError('guard_exclude', `expected a mapping of guard name to a list of globs, got ${typeName(value)}`, file);
+  }
+  const out = {};
+  for (const [name, globs] of Object.entries(value)) {
+    if (name.trim() === '') throw new ConfigError('guard_exclude', 'guard names must be non-empty', file);
+    out[name] = stringList(globs, `guard_exclude.${name}`, file);
+  }
+  return out;
+}
+
+/**
+ * A generic guard's section (sql_migrations, query_efficiency, mcp_contracts):
+ * lists of non-empty strings, booleans, and `severities` mapping each rule of
+ * the guard to error | warning | off. Unknown sub-keys and rules throw.
+ */
+function validateGuardSection(raw, key, file, config) {
+  const { defaults, rules } = GUARD_SECTIONS[key];
+  const value = section(raw, key, [...Object.keys(defaults), 'severities'], file);
+  for (const [sub, def] of Object.entries(defaults)) {
+    const item = value[sub];
+    if (item === undefined || item === null) continue;
+    if (typeof def === 'boolean') {
+      if (typeof item !== 'boolean') throw new ConfigError(`${key}.${sub}`, `expected true or false, got ${typeName(item)}`, file);
+      config[key][sub] = item;
+    } else {
+      config[key][sub] = stringList(item, `${key}.${sub}`, file, sub === 'call_patterns' ? (p, k) => checkRegex(p, k, file) : undefined);
+    }
+  }
+  const severities = section(value, 'severities', Object.keys(rules), file, `${key}.severities`);
+  for (const [rule, level] of Object.entries(severities)) {
+    if (level === undefined || level === null) continue;
+    if (!RULE_LEVELS.includes(level)) {
+      throw new ConfigError(`${key}.severities.${rule}`, `invalid level ${JSON.stringify(level)}`, file, RULE_LEVELS);
+    }
+    config[key].severities[rule] = level;
+  }
+}
+
 function checkMirrorPath(item, key, file) {
   const segments = item.split(/[\\/]/);
   if (path.isAbsolute(item) || item.startsWith('/') || segments.includes('..')) {
     throw new ConfigError(key, `"${item}" must be a path inside the project`, file);
   }
   if (path.posix.normalize(item) === 'AGENTS.md') throw new ConfigError(key, 'AGENTS.md is the source, not a mirror', file);
+}
+
+/**
+ * journal: dir, a folder inside the project (stored normalized, without a
+ * trailing slash), and max_lines, a positive integer.
+ */
+function validateJournal(raw, file, config) {
+  const journal = section(raw, 'journal', Object.keys(JOURNAL_DEFAULTS), file);
+  if (journal.dir !== undefined && journal.dir !== null) {
+    const dir = journal.dir;
+    if (typeof dir !== 'string' || dir.trim() === '') throw new ConfigError('journal.dir', 'expected a non-empty folder path', file);
+    const normalized = path.posix.normalize(dir.replace(/\\/g, '/')).replace(/\/+$/, '');
+    if (path.isAbsolute(dir) || dir.startsWith('/') || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+      throw new ConfigError('journal.dir', `"${dir}" must be a folder inside the project`, file);
+    }
+    config.journal.dir = normalized;
+  }
+  if (journal.max_lines !== undefined && journal.max_lines !== null) {
+    if (!Number.isInteger(journal.max_lines) || journal.max_lines < 1) {
+      throw new ConfigError('journal.max_lines', `expected a positive integer, got ${JSON.stringify(journal.max_lines)}`, file);
+    }
+    config.journal.max_lines = journal.max_lines;
+  }
+}
+
+/**
+ * agents: models, a mapping of tool -> { builder, explorer } model ids (each
+ * optional, a non-empty single-line string). Unknown tools and roles throw.
+ */
+function validateAgents(raw, file, config) {
+  const agents = section(raw, 'agents', ['models'], file);
+  const models = section(agents, 'models', AGENT_MODEL_TOOLS, file, 'agents.models');
+  for (const [tool, roles] of Object.entries(models)) {
+    if (roles === undefined || roles === null) continue;
+    const label = `agents.models.${tool}`;
+    const value = section(models, tool, AGENT_ROLES, file, label);
+    const out = {};
+    for (const [role, id] of Object.entries(value)) {
+      if (id === undefined || id === null) continue;
+      if (typeof id !== 'string' || id.trim() === '' || [...id].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) {
+        throw new ConfigError(`${label}.${role}`, 'expected a model id: a non-empty single-line string', file);
+      }
+      out[role] = id;
+    }
+    config.agents.models[tool] = out;
+  }
 }
 
 function checkRegex(item, key, file) {
@@ -205,6 +370,14 @@ function validateConfig(raw, file = CONFIG_NAMES[0]) {
   if (tdd.ignore !== undefined && tdd.ignore !== null) config.tdd.ignore = stringList(tdd.ignore, 'tdd.ignore', file);
 
   config.severities = validateSeverities(raw.severities, file);
+  config.guard_exclude = validateGuardExclude(raw.guard_exclude, file);
+  for (const key of Object.keys(GUARD_SECTIONS)) validateGuardSection(raw, key, file, config);
+  validateJournal(raw, file, config);
+  const risk = section(raw, 'risk', ['paths', 'ignore', 'specs'], file);
+  for (const sub of ['paths', 'ignore', 'specs']) {
+    if (risk[sub] !== undefined && risk[sub] !== null) config.risk[sub] = stringList(risk[sub], `risk.${sub}`, file);
+  }
+  validateAgents(raw, file, config);
 
   return { config, warnings };
 }
@@ -283,6 +456,10 @@ function reportWarnings(loaded) {
 module.exports = {
   CONFIG_NAMES,
   DEPRECATED_KEYS,
+  GUARD_SECTIONS,
+  GENERATED_FILES,
+  JOURNAL_DEFAULTS,
+  AGENT_MODEL_TOOLS,
   ConfigError,
   defaultConfig,
   validateConfig,

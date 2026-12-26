@@ -8,6 +8,7 @@ sdds/*
 openspec/*
 !openspec/.gitkeep
 .ruff_cache/
+__pycache__/
 node_modules/
 website/dist/
 website/.astro/
@@ -29,3 +30,6 @@ GEMINI.md
 .clckernel.resolved.json
 .clc-forge.resolved.json
 .husky/_/
+
+# Local AI agent tooling (preview configs, settings)
+.claude/

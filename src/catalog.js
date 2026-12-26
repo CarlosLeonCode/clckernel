@@ -6,7 +6,7 @@
  * It does not choose what install puts in a project (the
  * adapters' manifests do) and its severity/gate_mode fields are not
  * configurable here: the audit honours the guard's own `level` and the
- * `severities` key of .clckernel.yaml instead (sdds/audit-cli).
+ * `severities` key of .clckernel.yaml instead.
  *
  * Entry shape (design §1.2, additive fields noted):
  *   name        {string}        guard script basename WITHOUT extension
@@ -21,6 +21,12 @@
  *   file        {string|null}   bundled tools/ file(s), '+' separated; null = external CLI
  *   manifest    {boolean}       true = declared by >=1 adapter manifest (design §1.2)
  *   planned     {boolean}       true = tool file not yet materialized (future slice)
+ *   since       {string}        optional: kernel version that brought the guard ('X.Y.Z');
+ *                               entries without it are the v2.0.0 baseline. update lists the
+ *                               bundled guards whose since is newer than the project's
+ *                               registry kernelVersion (updater.whatsNew)
+ *   adopt       {string}        optional: one line on what to check before adopting the
+ *                               guard and whether it blocks commits (update, agents)
  */
 
 const SAFEGUARD_CATALOG = [
@@ -60,19 +66,19 @@ const SAFEGUARD_CATALOG = [
     phase: 'audit', file: 'check_responsive.js', manifest: true, planned: false, lens: 'performance' },
 
   { name: 'check_seo', labels: ['check_seo', 'check_seo.js'],
-    checks: 'SEO metadata, OpenGraph, GEO tags, semantic HTML & LCP priority', verify: ['verify_seo', 'verify_geo_metadata', 'verify_core_web_vitals'],
+    checks: 'SEO & GEO heuristics: single <h1>, GEO meta formats, LCP image priority, target="_blank" rel', verify: ['verify_seo', 'verify_geo_metadata', 'verify_core_web_vitals'],
     applies_when: 'frontend', severity: 'warning', gate_mode: 'advisory', config_keys: ['exclude_paths'],
     phase: 'audit', file: 'check_seo.js', manifest: true, planned: false, lens: 'performance' },
 
   { name: 'check_storybook', labels: ['check_storybook', 'check_storybook.js'],
     checks: 'Storybook coverage (`.stories.tsx`)', verify: ['verify_storybook_coverage'],
     applies_when: 'frontend', severity: 'warning', gate_mode: 'advisory', config_keys: ['exclude_paths'],
-    phase: 'audit', file: 'check_storybook.js', manifest: true, planned: false, lens: 'performance' },
+    phase: 'audit', file: 'check_storybook.js', manifest: false, planned: false, lens: 'performance' },
 
   { name: 'check_api_contracts', labels: ['check_api_contracts', 'check_api_contracts.js'],
     checks: 'Zod response-schema parsing', verify: ['verify_api_contracts', 'verify_response_schemas'],
     applies_when: 'frontend', severity: 'error', gate_mode: 'hard', config_keys: ['exclude_paths'],
-    phase: 'audit', file: 'check_api_contracts.js', manifest: true, planned: false, lens: 'correctness' },
+    phase: 'audit', file: 'check_api_contracts.js', manifest: false, planned: false, lens: 'correctness' },
 
   { name: 'check_migrations', labels: ['check_migrations', 'check_migrations.py'],
     checks: 'Alembic/Django migration reversibility (upgrade/downgrade, destructive operations)', verify: ['verify_migration_idempotency'],
@@ -139,6 +145,36 @@ const SAFEGUARD_CATALOG = [
     applies_when: 'agent-os', severity: 'error', gate_mode: 'hard', config_keys: [],
     phase: 'audit', file: 'check_placeholders.js', manifest: true, planned: false, lens: 'correctness' },
 
+  { name: 'check_sql_migrations', labels: ['check_sql_migrations', 'check_sql_migrations.js'],
+    checks: 'SQL migrations: applied migrations unchanged, row level security on new tables, security definer search_path, no write grants to anon, drops named', verify: ['verify_sql_migrations', 'verify_row_level_security'],
+    applies_when: 'supabase|sql-migrations', severity: 'error', gate_mode: 'hard', config_keys: ['sql_migrations', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_sql_migrations.js', manifest: true, planned: false, lens: 'security',
+    since: '2.2.0', adopt: 'Needs SQL migration files (default **/supabase/migrations/**/*.sql, else set sql_migrations.paths); by default an edited applied migration, a created table without row level security, a security definer function without search_path or a write grant to anon blocks commits; drops are warnings.' },
+
+  { name: 'check_query_efficiency', labels: ['check_query_efficiency', 'check_query_efficiency.js'],
+    checks: 'N+1 heuristic for JS/TS data clients (supabase-js, drizzle, prisma, postgres, pg): awaited query calls inside loops; unbounded select(\'*\')', verify: ['verify_query_efficiency', 'verify_no_n_plus_1'],
+    applies_when: 'data-client', severity: 'warning', gate_mode: 'advisory', config_keys: ['query_efficiency', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_query_efficiency.js', manifest: true, planned: false, lens: 'performance',
+    since: '2.2.0', adopt: 'Needs a JS/TS package that depends on @supabase/supabase-js, drizzle-orm, @prisma/client, postgres or pg; reports awaited query calls in loops and supabase-js select(\'*\') without a limit as warnings, which do not block commits unless query_efficiency.severities raises them to error.' },
+
+  { name: 'check_mcp_contracts', labels: ['check_mcp_contracts', 'check_mcp_contracts.js'],
+    checks: 'MCP tool registrations declare an input schema; when configured, schemas come from contracts modules (no inline zod) and tool files import no data client', verify: ['verify_mcp_contracts'],
+    applies_when: 'mcp', severity: 'error', gate_mode: 'hard', config_keys: ['mcp_contracts', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_mcp_contracts.js', manifest: true, planned: false, lens: 'architecture',
+    since: '2.2.0', adopt: 'Needs a JS/TS package that depends on @modelcontextprotocol/sdk; by default a tool registered without an input schema blocks commits; the contracts-module and data-client rules apply only when mcp_contracts configures them.' },
+
+  { name: 'check_journal', labels: ['check_journal', 'check_journal.js'],
+    checks: 'Journal: one entry per audited SDD change in docs/Journal/<year>/ (`npx clckernel journal <change>` creates it; Context, Decision, Alternatives, Consequences; journal.max_lines)', verify: ['verify_journal_entry'],
+    applies_when: 'always', severity: 'error', gate_mode: 'hard', config_keys: ['journal', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_journal.js', manifest: false, planned: false, lens: 'correctness',
+    since: '2.3.0', adopt: 'Blocks a commit when an SDD change audited on the current HEAD (sdds/<change>/audit-receipt*.json) has no journal entry in docs/Journal/<year>/ (journal.dir), and when a staged entry has an invalid name, sections or length; best adopted between changes; skipped where sdds/ is absent (CI, a fresh clone), since the receipts are local.' },
+
+  { name: 'check_risk_spec', labels: ['check_risk_spec', 'check_risk_spec.js'],
+    checks: 'High-risk staged files (CI, migrations, auth and payment paths, .env files, the harness) are named by a local spec in sdds/ (risk.paths, risk.ignore, risk.specs)', verify: ['verify_risk_spec'],
+    applies_when: 'always', severity: 'error', gate_mode: 'hard', config_keys: ['risk', 'exclude_paths', 'guard_exclude'],
+    phase: 'audit', file: 'check_risk_spec.js', manifest: false, planned: false, lens: 'security',
+    since: '2.4.0', adopt: 'Blocks a commit when a staged high-risk file (path-based: CI, migrations, auth and payment paths, .env files, the harness; risk.paths replaces the list) is not named by a spec in sdds/*/01-spec.md or sdds/*/spec.md (risk.specs); it checks that a spec names the file, not its quality or a human approval; skipped after the commit (CI), since the specs are local.' },
+
   { name: 'ruff', labels: ['ruff'],
     checks: 'Python linter (external CLI)', verify: ['verify_python_lint'],
     applies_when: 'backend', severity: 'warning', gate_mode: 'advisory', config_keys: [],
@@ -202,6 +238,7 @@ const VALID_APPLIES_WHEN = [
   'always', 'frontend', 'backend', 'fastapi', 'django', 'django|sqlalchemy',
   'celery', 'redis', 'postgresql', 'docker', 'frontend,backend', 'backend,fastapi,django',
   'agent-os', 'frontend,backend,agent-os',
+  'supabase|sql-migrations', 'data-client', 'mcp',
 ];
 
 /** The 4 RDD lenses guard results are grouped into */
@@ -244,7 +281,30 @@ function lensFor(name) {
   return entry ? entry.lens : null;
 }
 
+/**
+ * Tool descriptor of a bundled catalog guard, for `--add-guards` on any stack: the entry's .js file when it has one
+ * (Node always runs: the CLI is npx), else its .py file. null for a name that
+ * is not an entry, an external CLI (file null) or a planned guard.
+ * @param {string} name - Guard name (entry name, not an alias)
+ * @returns {{name: string, language: string, path: string, command: string, description: string}|null}
+ */
+function bundledGuard(name) {
+  const entry = SAFEGUARD_CATALOG.find((e) => e.name === name);
+  if (!entry || !entry.file || entry.planned) return null;
+  const files = entry.file.split('+');
+  const file = files.find((f) => f.endsWith('.js')) || files[0];
+  const language = file.endsWith('.js') ? 'js' : 'py';
+  return {
+    name: entry.name,
+    language,
+    path: file,
+    command: `${language === 'js' ? 'node' : 'python3'} tools/${file}`,
+    description: entry.checks,
+  };
+}
+
 module.exports = {
+  bundledGuard,
   SAFEGUARD_CATALOG,
   VALID_SEVERITIES,
   VALID_GATE_MODES,

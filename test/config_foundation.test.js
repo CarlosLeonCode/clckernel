@@ -55,8 +55,27 @@ const DEFAULTS = {
   mirrors: { list: null, required: false },
   hitl: { markers: null, paths: null, optOut: null },
   update: { exclude: [] },
-  tdd: { code: [], ignore: [] },
+  // generated code is ignored by default.
+  tdd: { code: [], ignore: ['**/database.types.ts', '**/*.generated.*', '**/*.gen.*', '**/__generated__/**', '**/generated/**'] },
   severities: {},
+  guard_exclude: {},
+  // the generic guards' sections.
+  sql_migrations: {
+    paths: ['**/supabase/migrations/**/*.sql'], schemas: ['public'], anon_roles: ['anon'],
+    severities: { immutable: 'error', rls: 'error', search_path: 'error', anon_write: 'error', destructive: 'warning' },
+  },
+  query_efficiency: { call_patterns: [], severities: { n_plus_one: 'warning', unbounded_select: 'warning' } },
+  mcp_contracts: {
+    contracts_modules: [], forbid_data_clients: false,
+    severities: { missing_schema: 'error', inline_schema: 'error', schema_source: 'error', data_client: 'error' },
+  },
+  ui_reuse: { primitives: ['**/components/ui/**'], severities: {} },
+  // sdds/decision-log: check_journal's folder and entry length.
+  journal: { dir: 'docs/Journal', max_lines: 80 },
+  // sdds/risk-spec-gate: check_risk_spec's built-in classification and spec files.
+  risk: { paths: null, ignore: [], specs: null },
+  // sdds/role-agents-multi: no model per tool unless the project sets agents.models.
+  agents: { models: {} },
 };
 
 // ── 1. Schema ────────────────────────────────────────────────────────────
@@ -588,7 +607,15 @@ describe('item 8: the config readers are installed with the snapshot helpers', (
 // ── 9. Documentation ─────────────────────────────────────────────────────
 
 describe('item 9: the README config tables list every key', () => {
-  const KEYS = ['rules', 'exclude_paths', 'mirrors.list', 'mirrors.required', 'hitl.markers', 'hitl.paths', 'hitl.optOut', 'update.exclude', 'tdd.code', 'tdd.ignore', 'severities'];
+  const KEYS = [
+    'rules', 'exclude_paths', 'mirrors.list', 'mirrors.required', 'hitl.markers', 'hitl.paths', 'hitl.optOut', 'update.exclude', 'tdd.code', 'tdd.ignore', 'severities', 'guard_exclude',
+    // The generic guards sections.
+    'sql_migrations.paths', 'sql_migrations.schemas', 'sql_migrations.anon_roles', 'sql_migrations.severities',
+    'query_efficiency.call_patterns', 'query_efficiency.severities',
+    'mcp_contracts.contracts_modules', 'mcp_contracts.forbid_data_clients', 'mcp_contracts.severities', 'ui_reuse.primitives',
+    'journal.dir', 'journal.max_lines',
+    'risk.paths', 'risk.ignore', 'risk.specs',
+  ];
   for (const file of ['README.md', 'README.es.md']) {
     it(file, () => {
       const text = fs.readFileSync(path.join(ROOT, file), 'utf-8');

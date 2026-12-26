@@ -370,6 +370,113 @@ describe('item 4: .gitignore never ignores what the project tracks', () => {
   });
 });
 
+// A trailing `/*` is checked as its directory; `<dir>/.gitkeep` is the kernel's own.
+describe('.gitignore: a directory whose content is tracked is not ignored', () => {
+  const status = (dir) => git(dir, 'status', '--porcelain', '-uall').split('\n').map((l) => l.slice(3));
+  const committed = (files) => {
+    const dir = gitRepo({ ...AGENT_OS, ...files });
+    commitAll(dir);
+    return dir;
+  };
+  const RUNS = {
+    install: (dir, options) => quietly(() => generateHarness(dir, autoDetectStack(dir), options)).plan,
+    update: (dir, options) => quietly(() => updateHarness(dir, options)).plan,
+  };
+
+  for (const folder of ['openspec', 'sdds']) {
+    const other = folder === 'sdds' ? 'openspec' : 'sdds';
+    for (const [name, runIt] of Object.entries(RUNS)) {
+      it(`${name}: ${folder}/ with committed specs gets no entry, is reported, and a new spec shows in git status`, () => {
+        const dir = committed({ [`${folder}/a/spec.md`]: '# A\n' });
+        try {
+          const plan = runIt(dir);
+          const lines = ignoreLines(dir);
+          assert.ok(!lines.includes(`${folder}/*`), `${folder}/* must not be added`);
+          assert.ok(!lines.includes(`!${folder}/.gitkeep`), 'its negation has nothing to negate');
+          assert.deepStrictEqual(plan.trackedNotIgnored, [`${folder}/*`]);
+          assert.ok(!plan.gitignore.includes(`${folder}/*`));
+          assert.ok(lines.includes(`${other}/*`) && lines.includes(`!${other}/.gitkeep`), `${other}/ is not tracked`);
+          write(dir, `${folder}/b/spec.md`, '# B\n');
+          assert.ok(status(dir).includes(`${folder}/b/spec.md`), 'the new spec is visible to git');
+        } finally {
+          teardown(dir);
+        }
+      });
+    }
+  }
+
+  for (const [name, runIt] of Object.entries(RUNS)) {
+    it(`${name}: a dry run reports it and writes nothing`, () => {
+      const dir = committed({ 'openspec/a/spec.md': '# A\n' });
+      try {
+        const plan = runIt(dir, { dryRun: true });
+        assert.deepStrictEqual(plan.trackedNotIgnored, ['openspec/*']);
+        assert.ok(plan.gitignore.includes('sdds/*'));
+        assert.ok(!plan.gitignore.some((e) => e.includes('openspec')), plan.gitignore.join(' '));
+        assert.ok(!exists(dir, '.gitignore'));
+      } finally {
+        teardown(dir);
+      }
+    });
+
+    it(`${name}: only sdds/.gitkeep tracked, or untracked content: both lines are added`, () => {
+      const dir = committed({ 'sdds/.gitkeep': '' });
+      try {
+        write(dir, 'openspec/draft/spec.md', '# Draft\n');
+        const plan = runIt(dir);
+        const lines = ignoreLines(dir);
+        for (const entry of ['sdds/*', '!sdds/.gitkeep', 'openspec/*', '!openspec/.gitkeep']) assert.ok(lines.includes(entry), entry);
+        assert.deepStrictEqual(plan.trackedNotIgnored, []);
+        assert.ok(!status(dir).includes('openspec/draft/spec.md'));
+      } finally {
+        teardown(dir);
+      }
+    });
+  }
+
+  it('.gitkeep next to committed specs does not keep the entry', () => {
+    const dir = committed({ 'sdds/.gitkeep': '', 'sdds/a/01-spec.md': '# A\n' });
+    try {
+      assert.deepStrictEqual(RUNS.install(dir).trackedNotIgnored, ['sdds/*']);
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a .gitignore that already has the lines is not edited; both ways to undo it survive an update', () => {
+    const dir = committed({ 'openspec/a/spec.md': '# A\n' });
+    try {
+      RUNS.install(dir);
+      const clean = readText(dir, '.gitignore');
+      const old = `${clean}openspec/*\n!openspec/.gitkeep\n`;
+      write(dir, '.gitignore', old);
+      RUNS.update(dir);
+      assert.strictEqual(readText(dir, '.gitignore'), old, 'the project owns its lines');
+      write(dir, 'openspec/b/spec.md', '# B\n');
+      for (const undone of [clean, `${old}!/openspec/*\n`]) {
+        write(dir, '.gitignore', undone);
+        RUNS.update(dir);
+        assert.strictEqual(readText(dir, '.gitignore'), undone);
+        assert.ok(status(dir).includes('openspec/b/spec.md'));
+      }
+    } finally {
+      teardown(dir);
+    }
+  });
+
+  it('a directory with thousands of tracked files is still seen as tracked', () => {
+    const dir = gitRepo(AGENT_OS);
+    try {
+      const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: '# spec\n', encoding: 'utf-8' }).stdout.trim();
+      const index = Array.from({ length: 12000 }, (_, i) => `100644 ${blob}\topenspec/${'long-change-name-'.repeat(6)}${i}/spec.md\n`).join('');
+      assert.strictEqual(spawnSync('git', ['update-index', '--index-info'], { cwd: dir, input: index }).status, 0);
+      assert.deepStrictEqual(RUNS.install(dir).trackedNotIgnored, ['openspec/*']);
+    } finally {
+      teardown(dir);
+    }
+  });
+});
+
 // ── Item 5: infrastructure follows the installed guards ─────────────────────
 
 describe('item 5: infrastructure is installed when an installed guard needs it', () => {

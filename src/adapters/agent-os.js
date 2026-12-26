@@ -11,7 +11,8 @@ const fs = require('fs');
 const path = require('path');
 const BaseAdapter = require('./base');
 const { currentIO, registeredPaths } = require('../io');
-const { FIRST_SESSION_SECTION } = require('../onboarding');
+const { provideAgentsMd } = require('../agents-md');
+const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('../onboarding');
 
 /** Skills the harness installs itself: never a detection signal. */
 const HARNESS_SKILLS = new Set(['clckernel_cli', 'clc_forge_cli']);
@@ -105,7 +106,7 @@ class AgentOSAdapter extends BaseAdapter {
 
   getSafeguards() {
     return [
-      'Dual-Layer Architecture: Layer 1 (Engineering) & Layer 2 (Domain Runtime)',
+      'Dual-Layer Architecture: Layer 1 (Engineering) & Layer 2 (Domain Runtime) (agent-enforced; not checked by a guard)',
       'Human-in-the-Loop (HITL) checkpoints: every changed skill and playbook declares a `HITL:` line or a `## Human checkpoint` section (check_hitl)',
       'Skill frontmatter: unique lowercase `name` and a `description` of at most 1024 characters in every changed SKILL.md (check_skills)',
       'Relative Markdown links resolve to files in the commit (check_links)',
@@ -115,7 +116,7 @@ class AgentOSAdapter extends BaseAdapter {
       'Project rules from .clckernel.yaml (check_custom)',
       'Secret Leak Guard (scan_secrets)',
       'Single Source of Truth (SSOT) memory protocol (agent-enforced; not checked by a guard)',
-      'Local-only Spec Driven Development (sdds/)',
+      'Local-only Spec Driven Development (sdds/, gitignored by install; agent-enforced)',
       'Red→Green TDD Verifier (runs changed tests with vitest / jest / node:test)'
     ];
   }
@@ -252,6 +253,7 @@ When given a command matching \`clckernel <action>\` or \`/clckernel <action>\`,
 | \`clckernel audit\` | Verification | Run \`npx clckernel audit [dir] [--change <name>]\` (every installed orchestrator: \`tools/audit.js\` and/or \`tools/audit.py\`) and output the Educational Summary; only \`--change\` writes the report to \`sdds/<name>/\`. |
 | \`clckernel doctor\` | Diagnostics | Run \`npx clckernel doctor [dir]\`: checks AGENTS.md, sdds/, tools/, the pre-commit hook and that the guard scripts load. |
 | \`clckernel commit <message>\` | Version Control | Run full audit, verify tests pass, ensure no changes outside SDD scope, and commit with conventional commits (never add AI attribution). |
+| \`clckernel report-bug <summary>\` | Kernel Bug | The root cause is in a kernel-owned file: never patch it here; offer a temporary \`.clckernel.yaml\` workaround, prepare a bug report and explain the fork + pull request path (or an issue), and wait for approval (\`reference/report-bug.md\`). |
 | \`clckernel guard create <name>\` | Safeguards | Scaffold a new guard script in the stack's native language in \`tools/guards/\`. |
 | \`clckernel update\` | Maintenance | Non-destructive update: run \`npx clckernel update [dir]\` (\`--dry-run\` previews, \`--add-guards <a,b\\|all>\` adds guards); refreshes kernel tools, hook, playbooks & symlinks (preserves SDDs, project guards, edited files & \`.clckernel.yaml\`). |
 | \`clckernel start\` | Setup | Scan codebase and propose a governance plan; if the harness is missing, install it with \`npx clckernel . --yes\`. \`.clckernel.yaml\` is optional: write it only for settings that differ from the defaults. |
@@ -263,22 +265,20 @@ ${this.getSafeguards().map(s => `- ${s}`).join('\n')}
 
 ---
 
+${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
 
-    // Guard: never overwrite a project-customized AGENTS.md (e.g. a law file
+    // A project's own AGENTS.md is never overwritten (e.g. a law file
     // carrying domain invariants the template cannot know about).
     const io = currentIO(targetDir);
-    const dualAgentsPath = path.join(targetDir, 'AGENTS.md');
-    if (!io.exists(dualAgentsPath)) {
-      io.writeFile(dualAgentsPath, dualLayerAgents);
-    }
+    provideAgentsMd(io, targetDir, dualLayerAgents);
 
     // 3. Create AI IDE mirror symlinks
     const mirrors = ['CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules'];
     for (const mirror of mirrors) {
       const mirrorPath = path.join(targetDir, mirror);
       try {
-        // An update never creates a mirror the project deleted (sdds/update-no-additions).
+        // An update never creates a mirror the project deleted.
         if (!io.exists(mirrorPath)) {
           io.mirror('AGENTS.md', mirrorPath);
         }

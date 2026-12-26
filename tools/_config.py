@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
+import re
 import sys
 from typing import Any, Callable, Optional
 
@@ -26,8 +27,49 @@ import _yaml  # noqa: E402
 # Lookup order: the canonical name first, then older names kept for compatibility.
 CONFIG_NAMES = ['.clckernel.yaml', '.clckernel.yml', '.clc-forge.yaml', '.clc-forge.yml']
 
-KEYS = ["rules", "exclude_paths", "mirrors", "hitl", "update", "tdd", "severities"]
+KEYS = [
+    "rules", "exclude_paths", "mirrors", "hitl", "update", "tdd", "severities", "guard_exclude",
+    "sql_migrations", "query_efficiency", "mcp_contracts", "ui_reuse", "journal", "risk", "agents",
+]
 LEVELS = ["error", "warning"]
+# Levels of one rule of a guard (its section's `severities`): 'off' disables the rule.
+RULE_LEVELS = ["error", "warning", "off"]
+
+# Generated code verify_tdd never counts as production code unless the project
+# sets tdd.ignore (twin of GENERATED_FILES in _config.js).
+GENERATED_FILES = [
+    "**/database.types.ts", "**/*.generated.*", "**/*.gen.*", "**/__generated__/**", "**/generated/**",
+]
+
+# Settings of the generic guards: each section's defaults, and the rules its
+# `severities` sub-key accepts with their level (twin of GUARD_SECTIONS in _config.js).
+GUARD_SECTIONS = {
+    "sql_migrations": {
+        "defaults": {"paths": ["**/supabase/migrations/**/*.sql"], "schemas": ["public"], "anon_roles": ["anon"]},
+        "rules": {"immutable": "error", "rls": "error", "search_path": "error", "anon_write": "error", "destructive": "warning"},
+    },
+    "query_efficiency": {
+        "defaults": {"call_patterns": []},
+        "rules": {"n_plus_one": "warning", "unbounded_select": "warning"},
+    },
+    "mcp_contracts": {
+        "defaults": {"contracts_modules": [], "forbid_data_clients": False},
+        "rules": {"missing_schema": "error", "inline_schema": "error", "schema_source": "error", "data_client": "error"},
+    },
+    "ui_reuse": {
+        "defaults": {"primitives": ["**/components/ui/**"]},
+        "rules": {},
+    },
+}
+
+# Defaults of the journal key (check_journal, `clckernel journal`; twin of JOURNAL_DEFAULTS in _config.js).
+JOURNAL_DEFAULTS = {"dir": "docs/Journal", "max_lines": 80}
+
+# agents.models: the tools whose role agent file can carry a configured model
+# (Claude Code's files keep their own aliases) and the roles of each file
+# (twin of AGENT_MODEL_TOOLS / AGENT_ROLES in _config.js).
+AGENT_MODEL_TOOLS = ["codex", "copilot", "cursor", "gemini", "opencode"]
+AGENT_ROLES = ["builder", "explorer"]
 
 DEPRECATED_KEYS = {
     "active_guards": "guards are chosen by the stack, the registry and `clckernel update --add-guards`",
@@ -57,8 +99,16 @@ def default_config() -> dict:
         "mirrors": {"list": None, "required": False},
         "hitl": {"markers": None, "paths": None, "optOut": None},
         "update": {"exclude": []},
-        "tdd": {"code": [], "ignore": []},
+        "tdd": {"code": [], "ignore": list(GENERATED_FILES)},
         "severities": {},
+        "guard_exclude": {},
+        **{
+            key: {**json.loads(json.dumps(spec["defaults"])), "severities": dict(spec["rules"])}
+            for key, spec in GUARD_SECTIONS.items()
+        },
+        "journal": dict(JOURNAL_DEFAULTS),
+        "risk": {"paths": None, "ignore": [], "specs": None},
+        "agents": {"models": {}},
     }
 
 
@@ -137,12 +187,104 @@ def _validate_severities(value: Any, file: str) -> dict:
     return out
 
 
+def _validate_guard_exclude(value: Any, file: str) -> dict:
+    """guard_exclude: a mapping of guard name -> globs that guard never evaluates."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(
+            "guard_exclude", f"expected a mapping of guard name to a list of globs, got {_type_name(value)}", file)
+    out = {}
+    for name, globs in value.items():
+        if not isinstance(name, str) or name.strip() == "":
+            raise ConfigError("guard_exclude", "guard names must be non-empty", file)
+        out[name] = _string_list(globs, f"guard_exclude.{name}", file)
+    return out
+
+
 def _check_mirror_path(item: str, key: str, file: str) -> None:
     segments = item.replace("\\", "/").split("/")
     if os.path.isabs(item) or item.startswith("/") or ".." in segments:
         raise ConfigError(key, f'"{item}" must be a path inside the project', file)
     if posixpath.normpath(item) == "AGENTS.md":
         raise ConfigError(key, "AGENTS.md is the source, not a mirror", file)
+
+
+def _check_regex(item: str, key: str, file: str) -> None:
+    """Rejects a pattern that is not a valid regular expression (twin of checkRegex
+    in _config.js). The patterns are JavaScript regexes: a named group
+    `(?<name>...)` is read as Python's `(?P<name>...)` before compiling."""
+    try:
+        re.compile(re.sub(r"\(\?<(?![=!])", "(?P<", item), re.IGNORECASE)
+    except re.error as err:
+        raise ConfigError(key, f"invalid regular expression: {err}", file) from None
+
+
+def _validate_guard_section(raw: dict, key: str, file: str, config: dict) -> None:
+    """A generic guard's section: string lists, booleans and per-rule severities."""
+    spec = GUARD_SECTIONS[key]
+    value = _section(raw, key, [*spec["defaults"].keys(), "severities"], file)
+    for sub, default in spec["defaults"].items():
+        item = value.get(sub)
+        if item is None:
+            continue
+        if isinstance(default, bool):
+            if not isinstance(item, bool):
+                raise ConfigError(f"{key}.{sub}", f"expected true or false, got {_type_name(item)}", file)
+            config[key][sub] = item
+        else:
+            check = (lambda p, k: _check_regex(p, k, file)) if sub == "call_patterns" else None
+            config[key][sub] = _string_list(item, f"{key}.{sub}", file, check)
+    severities = _section(value, "severities", list(spec["rules"].keys()), file, f"{key}.severities")
+    for rule, level in severities.items():
+        if level is None:
+            continue
+        if not isinstance(level, str) or level not in RULE_LEVELS:
+            raise ConfigError(f"{key}.severities.{rule}", f"invalid level {json.dumps(level)}", file, RULE_LEVELS)
+        config[key]["severities"][rule] = level
+
+
+def _validate_journal(raw: dict, file: str, config: dict) -> None:
+    """journal: dir, a folder inside the project (normalized, no trailing slash),
+    and max_lines, a positive integer (twin of validateJournal in _config.js)."""
+    journal = _section(raw, "journal", list(JOURNAL_DEFAULTS.keys()), file)
+    folder = journal.get("dir")
+    if folder is not None:
+        if not isinstance(folder, str) or folder.strip() == "":
+            raise ConfigError("journal.dir", "expected a non-empty folder path", file)
+        normalized = posixpath.normpath(folder.replace("\\", "/")).rstrip("/")
+        if (os.path.isabs(folder) or folder.startswith("/") or normalized in (".", "..")
+                or normalized.startswith("../")):
+            raise ConfigError("journal.dir", f'"{folder}" must be a folder inside the project', file)
+        config["journal"]["dir"] = normalized
+    max_lines = journal.get("max_lines")
+    if max_lines is not None:
+        if isinstance(max_lines, float) and max_lines.is_integer():
+            max_lines = int(max_lines)
+        if isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 1:
+            raise ConfigError("journal.max_lines", f"expected a positive integer, got {json.dumps(max_lines)}", file)
+        config["journal"]["max_lines"] = max_lines
+
+
+def _validate_agents(raw: dict, file: str, config: dict) -> None:
+    """agents: models, a mapping of tool -> {builder, explorer} model ids (each
+    optional, a non-empty single-line string); unknown tools and roles raise
+    (twin of validateAgents in _config.js)."""
+    agents = _section(raw, "agents", ["models"], file)
+    models = _section(agents, "models", AGENT_MODEL_TOOLS, file, "agents.models")
+    for tool, roles in models.items():
+        if roles is None:
+            continue
+        label = f"agents.models.{tool}"
+        value = _section(models, tool, AGENT_ROLES, file, label)
+        out = {}
+        for role, model in value.items():
+            if model is None:
+                continue
+            if not isinstance(model, str) or model.strip() == "" or any(ord(ch) < 32 or ord(ch) == 127 for ch in model):
+                raise ConfigError(f"{label}.{role}", "expected a model id: a non-empty single-line string", file)
+            out[role] = model
+        config["agents"]["models"][tool] = out
 
 
 def validate_config(raw: Any, file: str = CONFIG_NAMES[0]) -> tuple:
@@ -200,6 +342,15 @@ def validate_config(raw: Any, file: str = CONFIG_NAMES[0]) -> tuple:
         config["tdd"]["ignore"] = _string_list(tdd["ignore"], "tdd.ignore", file)
 
     config["severities"] = _validate_severities(raw.get("severities"), file)
+    config["guard_exclude"] = _validate_guard_exclude(raw.get("guard_exclude"), file)
+    for key in GUARD_SECTIONS:
+        _validate_guard_section(raw, key, file, config)
+    _validate_journal(raw, file, config)
+    risk = _section(raw, "risk", ["paths", "ignore", "specs"], file)
+    for sub in ("paths", "ignore", "specs"):
+        if risk.get(sub) is not None:
+            config["risk"][sub] = _string_list(risk[sub], f"risk.{sub}", file)
+    _validate_agents(raw, file, config)
 
     return config, warnings
 

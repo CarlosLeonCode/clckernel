@@ -152,6 +152,57 @@ function partLines(config) {
   return config.parts.map((part) => `${part.dir}: ${part.framework} (${part.testRunner})`);
 }
 
+const NOTE_FRAME = 6; // columns p.note adds around a line: "│  " and "  │"
+
+/**
+ * Breaks a line at spaces so that it takes at most `width` columns, a longer
+ * word included. Colors do not count, and the open one continues on the next line.
+ * @param {string} line
+ * @param {number} width
+ * @returns {string[]}
+ */
+function wrapLine(line, width) {
+  const indent = '   ';
+  const lines = [];
+  let current = '';
+  let used = 0;
+  let color = '';
+  const breakLine = () => {
+    lines.push(current.trimEnd() + (color ? colors.reset : ''));
+    current = indent + color;
+    used = indent.length;
+  };
+  for (const token of line.split(/(\x1b\[[0-9;]*m|\s+)/).filter(Boolean)) {
+    if (token.startsWith('\x1b[')) {
+      color = token === colors.reset ? '' : color + token;
+      current += token;
+      continue;
+    }
+    if (used + token.length > width && used > indent.length) {
+      breakLine();
+      if (!token.trim()) continue;
+    }
+    let rest = token;
+    while (used + rest.length > width) {
+      const fits = width - used;
+      current += rest.slice(0, fits);
+      rest = rest.slice(fits);
+      breakLine();
+    }
+    current += rest;
+    used += rest.length;
+  }
+  lines.push(current);
+  return lines;
+}
+
+/** The text with every line wrapped to the box p.note draws; as it is when the width is unknown. */
+function fitNote(text, columns = process.stdout.columns) {
+  const width = columns - NOTE_FRAME;
+  if (!(width >= 20)) return text;
+  return text.split('\n').flatMap((line) => wrapLine(line, width)).join('\n');
+}
+
 /**
  * Prints the installation summary.
  * @param {string} targetDir - Provisioned project root
@@ -159,8 +210,9 @@ function partLines(config) {
  *   and whether git runs it
  * @param {object} config - Final project config
  * @param {string[]} [installedGuards] - Guards actually copied into tools/
+ * @param {object} [plan] - io.plan()
  */
-function printSuccess(targetDir, hook, config, installedGuards = []) {
+function printSuccess(targetDir, hook, config, installedGuards = [], plan = {}) {
   const hookDesc = !hook
     ? `${colors.amber}no hook written${colors.reset}`
     : hook.active
@@ -170,17 +222,22 @@ function printSuccess(targetDir, hook, config, installedGuards = []) {
     ? `${colors.emerald}${installedGuards.length} guard(s): ${installedGuards.join(', ')}${colors.reset}`
     : `${colors.amber}no guards installed${colors.reset}`;
 
+  const proposal = agentsProposal(plan);
+  const rulesMissing = plan.agentsRules === 'missing';
+  const rulesDesc = proposal ? `están en ${proposal.newPath}` : 'excluido por update.exclude';
+
   const summary = [
     `🔨 ${colors.bold}Proyecto Inicializado:${colors.reset} ${colors.cyan}${targetDir}${colors.reset}`,
     `🛡️  ${colors.bold}Salvaguardas:${colors.reset} ${guardsDesc}`,
-    `📝 ${colors.bold}Leyes & SDD:${colors.reset} AGENTS.md, sdds/, docs/Journal/ precargados`,
+    `📝 ${colors.bold}Leyes & SDD:${colors.reset} ${rulesMissing ? '' : 'AGENTS.md, '}sdds/, docs/Journal/ precargados`,
+    ...(rulesMissing ? [`   ${colors.amber}AGENTS.md sin las reglas del kernel: ${rulesDesc}${colors.reset}`] : []),
     `🔒 ${colors.bold}Git Hooks:${colors.reset} ${hookDesc}`,
     ...(partLines(config).length > 0 ? [`🧩 ${colors.bold}Partes:${colors.reset}`] : []),
     ...partLines(config).map((line) => `   • ${line}`)
   ].join('\n');
 
   if (p.note && p.outro) {
-    p.note(summary, '🚀 Resumen de Instalación');
+    p.note(fitNote(summary), '🚀 Resumen de Instalación');
     p.outro(`${colors.emerald}${colors.bold}¡CLC Kernel instalado exitosamente!${colors.reset}`);
   } else {
     console.log(`\n${colors.bgEmerald} SUCCESS ${colors.reset} ${colors.bold}${colors.emerald}¡CLC Kernel instalado exitosamente!${colors.reset}\n`);
@@ -189,16 +246,18 @@ function printSuccess(targetDir, hook, config, installedGuards = []) {
 }
 
 /**
- * Lines of the install/update summary (sdds/safe-update, decision 4): written,
+ * Lines of the install/update summary: written,
  * unchanged, protected (with the .clckernel-new path), moved, removed, added
  * to .gitignore and git config; then what was left out on purpose: guards
  * available but not installed, mirrors not present, tracked paths not
- * ignored. A dry run prints the same sections as a plan.
- * @param {object} plan - io.plan()
- * @param {{ dryRun?: boolean }} [options]
+ * ignored, and the tools whose role agents are not installed (plan.roleAgents
+ * lists the installed ones). A dry run prints the same sections as a plan. An update plan also
+ * lists the guards released since the installed version (plan.whatsNew).
+ * @param {object} plan - io.plan(), plus whatsNew on update
+ * @param {{ dryRun?: boolean, kernelVersion?: { installed: string|null, current: string } }} [options]
  * @returns {string[]}
  */
-function planLines(plan, { dryRun = false } = {}) {
+function planLines(plan, { dryRun = false, kernelVersion = null } = {}) {
   const label = (real, planned) => (dryRun ? planned : real);
   const lines = [];
   const section = (title, items, color = colors.emerald) => {
@@ -216,11 +275,22 @@ function planLines(plan, { dryRun = false } = {}) {
   section(label('Removed', 'Would remove'), plan.removed);
   section(label('Added to .gitignore', 'Would add to .gitignore'), plan.gitignore);
   section(label('git config', 'Would set git config'), plan.gitConfig.map((c) => `${c.key} = ${c.value}`));
-  // sdds/update-no-additions, decision 5: what was left out on purpose.
+  // guards of technologies detected since the last run.
+  section(label('Added for newly detected technologies', 'Would add for newly detected technologies'), plan.detected || []);
+  // what was left out on purpose.
   section('Available, not installed (add with --add-guards <name,...|all>)', plan.available || [], colors.cyan);
+  // Role agents: opt-in, per tool.
+  const agentsCommand = Array.isArray(plan.roleAgents) ? addAgentsCommand(plan.roleAgents) : null;
+  if (agentsCommand) {
+    section('Available, not installed (role agents clckernel-builder, clckernel-explorer)',
+      [`${colors.cyan}${agentsCommand}${colors.reset}`], colors.cyan);
+  }
+  // guards released since the version the project last ran (update).
+  lines.push(...whatsNewLines(plan.whatsNew || [], kernelVersion));
   section('Mirrors not present (skipped)', plan.mirrorsSkipped || [], colors.cyan);
+  section('Role agents not present (skipped; --add-agents <tool> brings them back)', plan.roleAgentsSkipped || [], colors.cyan);
   section('Tracked, not ignored (git tracks them; no .gitignore entry added)', plan.trackedNotIgnored || [], colors.cyan);
-  // sdds/config-foundation: update.exclude in .clckernel.yaml.
+  // update.exclude in .clckernel.yaml.
   section('Excluded by config (update.exclude; left as they are)', plan.excluded || [], colors.cyan);
   if (plan.protected.length > 0) {
     lines.push('');
@@ -235,7 +305,30 @@ function planLines(plan, { dryRun = false } = {}) {
 }
 
 /**
- * AI harnesses by the AGENTS.md mirror they read (sdds/onboarding). Agents
+ * The "New since <installed> (<current>)" section of an update plan: per
+ * guard, what it checks, whether it blocks commits (catalog default), whether
+ * the project has it, what to check before adopting it and the command.
+ * @param {object[]} entries - plan.whatsNew (updater.whatsNew)
+ * @param {{ installed: string|null, current: string }|null} kernelVersion
+ * @returns {string[]} Empty without entries
+ */
+function whatsNewLines(entries, kernelVersion) {
+  if (entries.length === 0) return [];
+  const installed = (kernelVersion && kernelVersion.installed) || 'the installed version';
+  const current = (kernelVersion && kernelVersion.current) || PACKAGE_VERSION;
+  const lines = [`${colors.bold}New since ${installed} (${current}):${colors.reset}`];
+  for (const entry of entries) {
+    const blocks = entry.blocking ? ` ${colors.amber}[blocks commits]${colors.reset}` : '';
+    const has = entry.installed ? ` ${colors.gray}(installed)${colors.reset}` : '';
+    lines.push(`   ${colors.cyan}•${colors.reset} ${entry.name} — ${entry.checks}${blocks}${has}`);
+    if (entry.adopt) lines.push(`     ${entry.adopt}`);
+    if (!entry.installed) lines.push(`     ${colors.cyan}${entry.command}${colors.reset}`);
+  }
+  return lines;
+}
+
+/**
+ * AI harnesses by the AGENTS.md mirror they read. Agents
  * that read AGENTS.md itself (Codex, OpenCode, ...) need no mirror.
  */
 const HARNESS_MIRRORS = [
@@ -258,10 +351,22 @@ function harnessNames(plan) {
 }
 
 /**
- * "Next steps" after a real install (sdds/onboarding), true to what was
+ * The protected entry of an AGENTS.md without kernel rules (src/agents-md.js),
+ * or null when it has them or update.exclude leaves it out.
+ * @param {object} plan - io.plan()
+ * @returns {{ path: string, newPath: string }|null}
+ */
+function agentsProposal(plan) {
+  if (plan.agentsRules !== 'missing') return null;
+  return plan.protected.find((entry) => entry.path === 'AGENTS.md') || null;
+}
+
+/**
+ * "Next steps" after a real install, true to what was
  * installed: the hook file and whether git runs it (or the command that
- * activates it), the harness mirrors written and the parts. English, like
- * the plan listing.
+ * activates it), the harness mirrors written and the parts. When the
+ * project's AGENTS.md was kept without the kernel rules, the first step says
+ * where they are. English, like the plan listing.
  * @param {{ file: string, active: boolean, activate?: string|null }|undefined} hook
  * @param {object} plan - io.plan()
  * @param {object} [config] - Final project config
@@ -271,49 +376,105 @@ function nextStepsLines(hook, plan, config = {}) {
   const c = colors;
   const cmd = (text) => `${c.cyan}${text}${c.reset}`;
   const lines = [`${c.bold}Next steps${c.reset}`];
+  const rulesMissing = !!plan && plan.agentsRules === 'missing';
+  const proposal = agentsProposal(plan || {});
+  let n = 0;
+  if (proposal) {
+    lines.push(`  ${n += 1}. AGENTS.md has no kernel rules: it is your own file, so it was left as it is.`);
+    lines.push(`     ${proposal.newPath} holds the rules followed by your text. Review it and replace AGENTS.md with it;`);
+    lines.push('     until then your AI agent does not read the rules.');
+  }
   const commit = cmd('git add -A && git commit -m "chore: install clckernel"');
   const parts = Array.isArray(config.parts) && config.parts.length > 0
     ? `     The hook runs the checks of every part (${config.parts.map((p) => p.dir).join(', ')}) from the repository root.`
     : null;
   if (hook && hook.active) {
-    lines.push(`  1. Review and commit the harness: ${commit}`);
+    lines.push(`  ${n += 1}. Review and commit the harness: ${commit}`);
     lines.push(`     The pre-commit hook (${hook.file}) runs on this commit.`);
   } else if (hook) {
-    lines.push(`  1. The pre-commit hook (${hook.file}) is not active yet. Activate it: ${cmd(hook.activate || 'git config core.hooksPath .githooks')}`);
+    lines.push(`  ${n += 1}. The pre-commit hook (${hook.file}) is not active yet. Activate it: ${cmd(hook.activate || 'git config core.hooksPath .githooks')}`);
     lines.push(`     Then review and commit the harness: ${commit}`);
   } else {
-    lines.push(`  1. Review and commit the harness: ${commit} (no pre-commit hook was written)`);
+    lines.push(`  ${n += 1}. Review and commit the harness: ${commit} (no pre-commit hook was written)`);
   }
   if (hook && parts) lines.push(parts);
   const harnesses = harnessNames(plan || {});
   const agents = harnesses.length > 0
     ? `AGENTS.md mirrors written for: ${harnesses.join(', ')}.`
     : 'No AGENTS.md mirrors written: use an agent that reads AGENTS.md itself.';
-  lines.push(`  2. Open your AI agent and ask it to run ${cmd('clckernel start')} to tailor the rules (.clckernel.yaml),`);
-  lines.push('     or just start working: it follows AGENTS.md.');
+  lines.push(`  ${n += 1}. Open your AI agent and ask it to run ${cmd('clckernel start')} to tailor the rules (.clckernel.yaml)${rulesMissing ? '.' : ','}`);
+  if (!rulesMissing) lines.push('     or just start working: it follows AGENTS.md.');
+  else if (!proposal) lines.push('     AGENTS.md has no kernel rules (update.exclude leaves it out).');
   lines.push(`     ${agents}`);
-  lines.push(`  3. Run ${cmd('npx clckernel audit')} anytime to see every guard's result.`);
-  lines.push('  4. Project-specific checks go in tools/guards/ (the hook and the audit run them).');
-  lines.push(`  5. Later, preview kernel updates with ${cmd('npx clckernel update --dry-run')}.`);
+  lines.push(`  ${n += 1}. Run ${cmd('npx clckernel audit')} anytime to see every guard's result.`);
+  lines.push(`  ${n += 1}. Project-specific checks go in tools/guards/ (the hook and the audit run them).`);
+  // tools/ is CommonJS whatever the project's "type".
+  const paths = [...(plan && plan.written) || [], ...(plan && plan.unchanged) || []];
+  if (paths.includes('tools/package.json')) lines.push('     tools/ is CommonJS (tools/package.json).');
+  // kernel files declare themselves to the linters.
+  if (paths.some((p) => /^tools\/[^/]+\.(?:js|py)$/.test(p))) {
+    lines.push('     Kernel files in tools/ carry file-level lint pragmas (eslint-disable, ruff: noqa, ...):');
+    lines.push('     your linter config needs no tools/ ignore and keeps checking tools/guards/.');
+  }
+  lines.push(`  ${n += 1}. Later, preview kernel updates with ${cmd('npx clckernel update --dry-run')}.`);
+  // Role agents are opt-in, per tool.
+  const agentsCommand = addAgentsCommand(plan && plan.roleAgents);
+  if (agentsCommand) {
+    lines.push(`  ${n += 1}. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:`);
+    lines.push(`     ${cmd(agentsCommand)}`);
+  }
   return lines;
 }
 
 /**
- * Shorter "Next steps" after an update: only what needs attention
- * (protected files to merge, guards available but not installed); empty
- * when nothing does.
- * @param {object} plan - io.plan()
+ * The --add-agents command for the tools whose role agents are not installed
+ * (`|all` while none is), or null when every tool has them.
+ * @param {string[]} [installed] - plan.roleAgents
+ * @returns {string|null}
+ */
+function addAgentsCommand(installed = []) {
+  const { ROLE_AGENT_TOOLS } = require('./role-agents');
+  const have = Array.isArray(installed) ? installed : [];
+  const missing = ROLE_AGENT_TOOLS.filter((tool) => !have.includes(tool));
+  if (missing.length === 0) return null;
+  return `npx clckernel update --add-agents <${missing.join(',')}${have.length === 0 ? '|all' : ''}>`;
+}
+
+/**
+ * The steps after an update, as plain text (update --json): protected files
+ * to merge, each guard released since the installed version that the project
+ * does not have (its own command), then the other guards available but not
+ * installed. Empty when nothing needs attention.
+ * @param {object} plan - io.plan(), plus whatsNew on update
+ * @param {{ cmd?: (text: string) => string }} [options] - Formats a command
  * @returns {string[]}
  */
-function updateNextStepsLines(plan) {
-  const c = colors;
+function updateNextSteps(plan, { cmd = (text) => text } = {}) {
   const steps = [];
   for (const entry of plan.protected || []) {
     steps.push(`Review ${entry.newPath}, merge what you want into ${entry.path}, then delete the copy.`);
   }
-  if ((plan.available || []).length > 0) {
-    steps.push(`Optional guards: ${c.cyan}npx clckernel update --add-guards ${plan.available.join(',')}${c.reset}`);
+  const news = (plan.whatsNew || []).filter((entry) => !entry.installed);
+  for (const entry of news) {
+    steps.push(`New in ${entry.since}: ${cmd(entry.command)}${entry.blocking ? ' (blocks commits)' : ''}`);
   }
+  const newNames = new Set(news.map((entry) => entry.name));
+  const optional = (plan.available || []).filter((name) => !newNames.has(name));
+  if (optional.length > 0) {
+    steps.push(`Optional guards: ${cmd(`npx clckernel update --add-guards ${optional.join(',')}`)}`);
+  }
+  return steps;
+}
+
+/**
+ * Shorter "Next steps" after an update: updateNextSteps with a header,
+ * numbers and colored commands; empty when nothing needs attention.
+ * @param {object} plan - io.plan(), plus whatsNew on update
+ * @returns {string[]}
+ */
+function updateNextStepsLines(plan) {
+  const c = colors;
+  const steps = updateNextSteps(plan, { cmd: (text) => `${c.cyan}${text}${c.reset}` });
   if (steps.length === 0) return [];
   return [`${c.bold}Next steps${c.reset}`, ...steps.map((step, i) => `  ${i + 1}. ${step}`)];
 }
@@ -326,6 +487,7 @@ function printPlan(plan, options) {
 module.exports = {
   planLines,
   nextStepsLines,
+  updateNextSteps,
   updateNextStepsLines,
   harnessNames,
   printPlan,

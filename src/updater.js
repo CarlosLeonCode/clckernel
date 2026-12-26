@@ -14,6 +14,9 @@ const { autoDetectStack } = require('./detector');
 const { generateHarness, manifestGuardNames } = require('./generator');
 const { createIO, runWithIO, currentIO, sha256, NEW_SUFFIX } = require('./io');
 const { CONFIG_NAMES, readProjectConfig, globMatcher } = require('./config');
+const { SAFEGUARD_CATALOG } = require('./catalog');
+const { isNewer, isVersion } = require('./version');
+const { version: KERNEL_VERSION } = require('../package.json');
 
 // Artifacts written by releases that still used the old project name.
 const SKILLS_REL = path.join('.agents', 'skills');
@@ -23,8 +26,10 @@ const LEGACY_CURSOR_RULE = '.cursor/rules/clc_forge_context.mdc';
 const LEGACY_RESOLVED_JSON = '.clc-forge.resolved.json';
 const BUNDLED_SKILL_DIR = path.join(__dirname, '..', SKILLS_REL, CURRENT_SKILL);
 
-// Guard file names the audit orchestrators discover at the top of tools/
-// (sdds/unified-discovery): check_*, scan_*, verify_* or *_guard, .js or .py.
+// Contract name of the JSON that `update --json` prints (one object on stdout).
+const UPDATE_PLAN_CONTRACT = 'clckernel.update-plan/v1';
+
+// Guard file names the audit orchestrators discover at the top of tools/: check_*, scan_*, verify_* or *_guard, .js or .py.
 const GUARD_FILE_RE = /^tools\/(?:(?:check|scan|verify)_[^/]*|[^/]*_guard)\.(?:js|py)$/;
 
 /**
@@ -135,7 +140,7 @@ function cleanupLegacyArtifacts(dir, previousSkill) {
 }
 
 /**
- * Kernel guards this update retired (sdds/unified-discovery, decision 6): a
+ * Kernel guards this update retired: a
  * guard file in tools/ that the kernel wrote before — listed in the prior
  * registry, or byte-identical to a version it published — and that this run
  * did not write because the current manifest no longer ships it. Nothing is
@@ -167,31 +172,65 @@ function retiredKernelGuards(io, dir, knownHashes) {
 }
 
 /**
- * Checks --add-guards against the stack's manifest.
+ * Checks --add-guards: any bundled catalog
+ * guard is accepted; the ones the stack's manifest does not offer are
+ * returned as `foreign` (the CLI warns about them).
  * @param {string[]|'all'|undefined} requested - Guard names, or 'all'
  * @param {string[]} offered - Guard names of the stack's manifest
- * @returns {string[]|'all'} The guards to add
- * @throws {Error} When a name is not a guard of this stack
+ * @returns {{ add: string[]|'all', foreign: string[] }} The guards to add
+ * @throws {Error} When a name is not a bundled catalog guard
  */
 function validateAddGuards(requested, offered) {
-  if (requested === undefined || requested === null) return [];
-  if (requested === 'all') return 'all';
-  const unknown = requested.filter((name) => !offered.includes(name));
+  if (requested === undefined || requested === null) return { add: [], foreign: [] };
+  if (requested === 'all') return { add: 'all', foreign: [] };
+  const { bundledGuard } = require('./catalog');
+  const unknown = requested.filter((name) => !offered.includes(name) && !bundledGuard(name));
   if (unknown.length > 0) {
     throw new Error(
       `Unknown guard(s) for --add-guards: ${unknown.join(', ')}. ` +
-        `This stack offers: ${offered.join(', ') || '(none)'}. Nothing was written.`
+        `This stack offers: ${offered.join(', ') || '(none)'}; any other bundled guard of the catalog can be added too. Nothing was written.`
     );
   }
-  return [...requested];
+  return { add: [...requested], foreign: requested.filter((name) => !offered.includes(name)) };
+}
+
+/**
+ * Guards released since the kernel version the project last installed or
+ * updated with: bundled catalog entries (a tools/ file, not planned) whose
+ * `since` is newer than that version, in catalog order. Pure. Without a
+ * baseline (null, or a malformed value in a hand-edited registry) nothing is
+ * new, as with a registry that predates `technologies` (generator: newTechnology).
+ * @param {object} input
+ * @param {Array} [input.catalog] - Catalog entries (SAFEGUARD_CATALOG)
+ * @param {string|null} input.installedVersion - The registry's kernelVersion
+ * @param {string[]} [input.installed] - Guard names the project has after this run
+ * @param {string[]} [input.offered] - Guard names the stack's manifest offers
+ * @returns {{ name: string, since: string, checks: string, blocking: boolean, adopt: string|null,
+ *   installed: boolean, inStack: boolean, command: string }[]}
+ */
+function whatsNew({ catalog = SAFEGUARD_CATALOG, installedVersion = null, installed = [], offered = [] } = {}) {
+  if (!isVersion(installedVersion)) return [];
+  return catalog
+    .filter((entry) => entry.file && !entry.planned && entry.since && isNewer(entry.since, installedVersion))
+    .map((entry) => ({
+      name: entry.name,
+      since: entry.since,
+      checks: entry.checks,
+      // Catalog defaults: the project's severities can change the level.
+      blocking: entry.severity === 'error' && entry.gate_mode === 'hard',
+      adopt: entry.adopt || null,
+      installed: installed.includes(entry.name),
+      inStack: offered.includes(entry.name),
+      command: `npx clckernel update --add-guards ${entry.name}`,
+    }));
 }
 
 /**
  * Refreshes the harness of an installed project. It updates what the project
- * has and never adds guards or mirrors it does not have
- * (sdds/update-no-additions); options.addGuards opts guards in.
+ * has and never adds guards or mirrors it does not have; options.addGuards opts guards in,
+ * options.addAgents the role agents of the named tools (src/role-agents.js).
  * @param {string} [targetDir] - Project root
- * @param {{ dryRun?: boolean, addGuards?: string[]|'all', knownHashes?: object }} [options]
+ * @param {{ dryRun?: boolean, addGuards?: string[]|'all', addAgents?: string[]|'all', knownHashes?: object }} [options]
  */
 function updateHarness(targetDir = process.cwd(), options = {}) {
   const resolvedDir = path.resolve(targetDir);
@@ -201,15 +240,19 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
   }
 
   // The project config is read before anything is written: an invalid one
-  // throws its ConfigError and the update writes nothing (sdds/config-foundation).
+  // throws its ConfigError and the update writes nothing.
   const projectConfig = readProjectConfig(resolvedDir);
 
   // 1. Detect Stack
   const detected = autoDetectStack(resolvedDir);
 
   // --add-guards is checked before anything is written: an unknown name
-  // fails the whole update (sdds/update-no-additions, decision 1).
-  const addGuards = validateAddGuards(options.addGuards, manifestGuardNames(resolvedDir, detected));
+  // fails the whole update.
+  const offered = manifestGuardNames(resolvedDir, detected);
+  const { add: addGuards, foreign: foreignGuards } = validateAddGuards(options.addGuards, offered);
+  // --add-agents too: an unknown tool fails the whole update.
+  const { resolveRoleAgentTools } = require('./role-agents');
+  const addAgents = resolveRoleAgentTools(options.addAgents);
 
   // 2. Identify existing preserved assets
   const preserved = {
@@ -219,7 +262,7 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
   };
 
   // 3. Run harness generation (refreshes tools, hooks, skills, and symlinks)
-  // inside one io session (sdds/safe-update): every write follows the
+  // inside one io session: every write follows the
   // ownership rule, and a dry run only records the plan.
   const { loadKnownHashes } = require('./io');
   const knownHashes = options.knownHashes || loadKnownHashes();
@@ -230,17 +273,23 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
     mode: 'update',
     exclude: globMatcher(projectConfig.config.update.exclude),
   });
-  const { retiredGuards, legacyCleanup } = runWithIO(io, () => {
+  const { retiredGuards, legacyCleanup, installedGuards } = runWithIO(io, () => {
     // Snapshot the installed skill first: the legacy copy is compared against it.
     const previousSkill = snapshotFiles(path.join(resolvedDir, SKILLS_REL, CURRENT_SKILL)).files;
-    generateHarness(resolvedDir, detected, { addGuards, projectConfig });
+    // Also refreshes the kernel-owned AGENTS.md sections (generator: syncAgentsSections).
+    const generated = generateHarness(resolvedDir, detected, { addGuards, addAgents, projectConfig }) || {};
     const retired = retiredKernelGuards(io, resolvedDir, knownHashes);
     const cleanup = cleanupLegacyArtifacts(resolvedDir, previousSkill);
     const { ensureGitignoreEntries } = require('./gitignore');
     ensureGitignoreEntries(resolvedDir);
     injectUpdateRow(io, resolvedDir);
-    return { retiredGuards: retired, legacyCleanup: cleanup };
+    return { retiredGuards: retired, legacyCleanup: cleanup, installedGuards: generated.installedGuards || [] };
   });
+
+  // The registry was read before this run wrote it: its kernelVersion is the
+  // version the project ran until now, in a dry run and a real one alike.
+  const kernelVersion = { installed: io.registry.kernelVersion, current: KERNEL_VERSION };
+  const news = whatsNew({ installedVersion: kernelVersion.installed, installed: installedGuards, offered });
 
   return {
     success: true,
@@ -248,9 +297,11 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
     dryRun: io.dryRun,
     preserved,
     configWarnings: projectConfig.warnings,
+    foreignGuards,
     legacyCleanup,
     retiredGuards,
-    plan: io.plan(),
+    kernelVersion,
+    plan: { ...io.plan(), whatsNew: news },
     refreshed: {
       tools: true,
       skills: true,
@@ -267,6 +318,7 @@ function updateHarness(targetDir = process.cwd(), options = {}) {
  * A project-customized AGENTS.md without that structure is left untouched.
  */
 function injectUpdateRow(io, resolvedDir) {
+  if (io.plan().agentsRules === 'missing') return;
   const agentsPath = path.join(resolvedDir, 'AGENTS.md');
   const current = io.read(agentsPath);
   if (!current) return;
@@ -284,7 +336,52 @@ function injectUpdateRow(io, resolvedDir) {
   }
 }
 
+/**
+ * The `update --json` object: the plan, what is new since the installed
+ * version, the warnings and the next steps as plain text. whatsNew is
+ * reported once, at the top level, not inside the plan.
+ * @param {object} result - updateHarness result
+ * @returns {object}
+ */
+function updatePlanJson(result) {
+  const { updateNextSteps } = require('./ui');
+  const { whatsNew: news, ...plan } = result.plan;
+  return {
+    contract: UPDATE_PLAN_CONTRACT,
+    success: true,
+    dryRun: result.dryRun,
+    kernelVersion: result.kernelVersion,
+    plan,
+    whatsNew: news,
+    warnings: { config: result.configWarnings, foreignGuards: result.foreignGuards },
+    preserved: result.preserved,
+    retiredGuards: result.retiredGuards,
+    legacyCleanup: result.legacyCleanup,
+    nextSteps: updateNextSteps(result.plan),
+  };
+}
+
+/**
+ * `update --json`: stdout gets exactly one JSON object (no banner, header or
+ * colors); an error is { contract, success: false, error } with exit code 1.
+ * The exit code is set, not forced, so the whole object reaches a pipe.
+ */
+function runUpdateJson(targetDir, options) {
+  let payload;
+  let result = null;
+  try {
+    result = updateHarness(targetDir, { dryRun: !!options.dryRun, addGuards: options.addGuards, addAgents: options.addAgents });
+    payload = updatePlanJson(result);
+  } catch (err) {
+    payload = { contract: UPDATE_PLAN_CONTRACT, success: false, error: err.message };
+    process.exitCode = 1;
+  }
+  process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+  return result;
+}
+
 async function runUpdate(targetDir = process.cwd(), options = {}) {
+  if (options.json) return runUpdateJson(targetDir, options);
   const { colors, printBanner, printPlan } = require('./ui');
   const dryRun = !!options.dryRun;
   printBanner();
@@ -292,10 +389,13 @@ async function runUpdate(targetDir = process.cwd(), options = {}) {
   console.log(`\n${colors.cyan}🔄 Actualizando CLC Kernel en:${colors.reset} ${targetDir}${dryRun ? ' (dry run)' : ''}\n`);
 
   try {
-    const result = updateHarness(targetDir, { dryRun, addGuards: options.addGuards });
+    const result = updateHarness(targetDir, { dryRun, addGuards: options.addGuards, addAgents: options.addAgents });
 
     for (const warning of result.configWarnings) {
       console.log(`${colors.amber}⚠ ${warning}${colors.reset}`);
+    }
+    for (const name of result.foreignGuards) {
+      console.log(`${colors.amber}⚠ ${name}: not part of the detected stack; installed on request (--add-guards) and refreshed by later updates${colors.reset}`);
     }
     for (const retiredPath of result.retiredGuards) {
       console.log(`${colors.amber}⚠ ${retiredPath}: retired kernel guard kept as project guard (the kernel no longer ships it; the hook and the audit still run it)${colors.reset}`);
@@ -304,7 +404,7 @@ async function runUpdate(targetDir = process.cwd(), options = {}) {
       console.log(`${colors.amber}⚠ Kept legacy artifact ${keptPath} (${reason}); review and remove it manually${colors.reset}`);
     }
     console.log('');
-    printPlan(result.plan, { dryRun });
+    printPlan(result.plan, { dryRun, kernelVersion: result.kernelVersion });
     console.log(`\n${colors.bold}🔒 ACTIVOS PRESERVADOS AL 100%:${colors.reset}`);
     console.log(`   • ${colors.emerald}sdds/${colors.reset} (Especificaciones locales intactas)`);
     console.log(`   • ${colors.emerald}tools/guards/${colors.reset} (Reglas y salvaguardas personalizadas intactas)`);
@@ -316,7 +416,7 @@ async function runUpdate(targetDir = process.cwd(), options = {}) {
     } else {
       console.log(`${colors.emerald}✨ ¡Proyecto actualizado con éxito a la última versión de CLC Kernel!${colors.reset}\n`);
     }
-    // sdds/onboarding: a short Next steps block, only when something needs attention.
+    // a short Next steps block, only when something needs attention.
     const { updateNextStepsLines } = require('./ui');
     const steps = dryRun ? [] : updateNextStepsLines(result.plan);
     if (steps.length > 0) console.log(`${steps.join('\n')}\n`);
@@ -327,4 +427,4 @@ async function runUpdate(targetDir = process.cwd(), options = {}) {
   }
 }
 
-module.exports = { updateHarness, runUpdate };
+module.exports = { updateHarness, runUpdate, whatsNew, UPDATE_PLAN_CONTRACT };

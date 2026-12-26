@@ -32,8 +32,9 @@
  *
  * The project config (.clckernel.yaml) widens or narrows what counts as
  * production code: a file matching `tdd.code` is code whatever its language
- * (e.g. Python tools tested by JS tests), a file matching `tdd.ignore` never
- * is. A JS/TS file matching `tdd.code` is handed to verify_tdd.py when it is
+ * (e.g. Python tools tested by JS tests), a file matching `tdd.ignore` is
+ * left out of the verification, code or test (e.g. end-to-end specs another
+ * runner owns are never handed to the unit runner). A JS/TS file matching `tdd.code` is handed to verify_tdd.py when it is
  * installed next to this file (it is the code of the Python suite).
  *
  * Self-contained: uses only Node.js built-ins. Commands run with argument
@@ -43,7 +44,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { changedFiles, listFiles, pureRenames, projectConfig, globMatcher } = require('./_changes');
+const { stripVTControlCharacters } = require('util');
+const { changedFiles, listFiles, managedFiles, pureRenames, projectConfig, globMatcher, GUARD_ENV } = require('./_changes');
 
 const NAME = 'verify_tdd';
 const DEFAULT_TIMEOUT = 300;
@@ -87,7 +89,8 @@ const SIBLING_VERIFIER = 'verify_tdd.py';
  * @returns {{ extra: (rel: string) => boolean, ignore: (rel: string) => boolean, handed: (rel: string) => boolean }}
  */
 function codeRules(repo) {
-  const config = projectConfig(repo);
+  // Without a config file the defaults apply (tdd.ignore: generated files).
+  const config = projectConfig(repo) || defaultConfig();
   const extra = globMatcher(config ? config.tdd.code : []);
   const sibling = fs.existsSync(path.join(__dirname, SIBLING_VERIFIER));
   return {
@@ -95,6 +98,15 @@ function codeRules(repo) {
     ignore: globMatcher(config ? config.tdd.ignore : []),
     handed: sibling ? (rel) => JS_EXTENSIONS.includes(path.posix.extname(rel)) && extra(rel) : () => false,
   };
+}
+
+/** The config defaults; an older install without tools/_config.js has none (no ignore list). */
+function defaultConfig() {
+  try {
+    return require('./_config.js').defaultConfig();
+  } catch {
+    return null;
+  }
 }
 
 const NO_RULES = { extra: () => false, ignore: () => false, handed: () => false };
@@ -351,9 +363,9 @@ function locate(rel, files, rules) {
 
 /** 'test' / 'support' / 'code' of a non-JS file in its root, or null. */
 function profileKind(profile, rel, root, rules) {
+  if (rules.ignore(rel)) return null;
   let kind = profile.classify(relative(rel, root));
   if (kind === null && rules.extra(rel)) kind = 'code';
-  if (kind === 'code' && rules.ignore(rel)) return null;
   return kind;
 }
 
@@ -375,7 +387,7 @@ function resolveTrees(repo, rules = NO_RULES) {
   const all = changedFiles(repo);
   if (all.mode === null) throw new GitError('could not list the changed files');
   const pure = pureRenames(repo, all.mode);
-  const files = new Set(listFiles(repo, all.mode));
+  const files = snapshotFiles(repo, all.mode);
   const changes = { mode: all.mode, files: all.files.filter((f) => !pure.has(f)) };
   const renamed = all.files.filter((f) => pure.has(f) && locate(f, files, rules) !== null);
   const hasHead = revExists(repo, 'HEAD');
@@ -386,6 +398,16 @@ function resolveTrees(repo, rules = NO_RULES) {
   }
   const base = revExists(repo, 'HEAD~1') ? 'HEAD~1' : null;
   return { mode: 'manual', base, candidate: 'HEAD', changed: changes.files, renamed, snapshot: changes.mode, files };
+}
+
+/**
+ * Paths of the snapshot, without a package.json the harness registry lists:
+ * that is the kernel's module-type marker (tools/package.json, which keeps
+ * the guards CommonJS), not a project root.
+ */
+function snapshotFiles(repo, mode) {
+  const managed = managedFiles(repo, mode);
+  return new Set(listFiles(repo, mode).filter((f) => !(managed.has(f) && path.posix.basename(f) === 'package.json')));
 }
 
 /** Nearest ancestor dir of rel holding a package.json; '.' for the repository root. */
@@ -403,7 +425,7 @@ function projectRoot(rel, files) {
  * first: a Map of key -> { lang, root, files }.
  */
 function byRoot(repo, trees, rules = NO_RULES) {
-  const files = trees.files || new Set(listFiles(repo, trees.snapshot));
+  const files = trees.files || snapshotFiles(repo, trees.snapshot);
   const roots = new Map();
   for (const rel of trees.changed) {
     const where = locate(rel, files, rules);
@@ -442,16 +464,16 @@ function relative(rel, root) {
  * support: *.config.*, vitest/jest.setup.*, anything under a fixtures/ dir of a
  *          test dir, and helpers under test/ or tests/ without a test suffix
  * code:    everything else, plus any file matching tdd.code; a file matching
- *          tdd.ignore is never code
+ *          tdd.ignore is none of them (by default generated files, see _config.js)
  */
 function classify(changed, rules = NO_RULES) {
   const tests = [];
   const support = [];
   const code = [];
   for (const rel of changed) {
-    if (!inScope(rel, rules)) continue;
+    if (!inScope(rel, rules) || rules.ignore(rel)) continue;
     if (rules.extra(rel)) {
-      if (!rules.ignore(rel)) code.push(rel);
+      code.push(rel);
       continue;
     }
     const parts = rel.split('/');
@@ -465,7 +487,7 @@ function classify(changed, rules = NO_RULES) {
       tests.push(rel);
     } else if (testDirIdx >= 0) {
       support.push(rel);
-    } else if (!rules.ignore(rel)) {
+    } else {
       code.push(rel);
     }
   }
@@ -530,12 +552,21 @@ function readPackageJson(tree) {
  * Choose the runner from the CANDIDATE package.json.
  * @returns {{ name: string, command: string|null, args: string[], error?: string }}
  */
-function detectRunner(tree, tests) {
-  const pkg = readPackageJson(tree);
-  const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+function detectRunner(tree, tests, rootTree = tree) {
+  // A workspace part that does not declare the runner uses the workspace
+  // root's, and a part node_modules without the binary falls through to the
+  // root's node_modules/.bin (hoisted by npm/yarn/pnpm workspaces).
+  const trees = rootTree && path.resolve(rootTree) !== path.resolve(tree) ? [tree, rootTree] : [tree];
+  const depsOf = (dir) => {
+    const pkg = readPackageJson(dir);
+    return { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+  };
+  const declared = trees.map(depsOf);
   for (const [name, args] of [['vitest', ['run']], ['jest', ['--runTestsByPath']]]) {
-    if (!deps[name]) continue;
-    const bin = path.join(tree, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
+    if (!declared.some((deps) => deps[name])) continue;
+    const exe = process.platform === 'win32' ? `${name}.cmd` : name;
+    const bins = trees.map((dir) => path.join(dir, 'node_modules', '.bin', exe));
+    const bin = bins.find((file) => fs.existsSync(file)) || bins[0];
     if (!fs.existsSync(bin)) {
       return {
         name, command: null, args: [],
@@ -585,11 +616,17 @@ function nodeTestCount(output, tree, files) {
  * that count, the number of tests executed.
  */
 function runTests(tree, runner) {
-  const env = { ...process.env, NODE_ENV: 'test' };
-  for (const key of CALLER_GIT_ENV) delete env[key];
-  // Set when the verifier itself runs under node --test; a child that inherits
-  // it skips running its files ("run() is being called recursively").
-  delete env.NODE_TEST_CONTEXT;
+  // NODE_TEST_CONTEXT is set when the verifier itself runs under node --test; a
+  // child that inherits it skips running its files ("run() is being called recursively").
+  // The guard identity (_changes.currentGuard) belongs to this guard, not to the
+  // project's tests: a test that launches a guard is named by its script.
+  const dropped = new Set([...CALLER_GIT_ENV, 'NODE_TEST_CONTEXT', GUARD_ENV]);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !dropped.has(key)));
+  env.NODE_ENV = 'test';
+  // An interactive terminal propagates FORCE_COLOR to child processes; colour
+  // codes would break the summary parsing below, so ask runners for plain text.
+  env.FORCE_COLOR = '0';
+  env.NO_COLOR = '1';
   if (runner.env) Object.assign(env, runner.env(tree));
   const steps = runner.steps || [{ command: runner.command, args: runner.args }];
   let output = '';
@@ -601,7 +638,8 @@ function runTests(tree, runner) {
       cwd: tree, env, timeout: timeoutMs(), maxBuffer: MAX_BUFFER, encoding: 'utf-8',
       shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command),
     });
-    output += `${res.stdout || ''}${res.stderr || ''}`;
+    // Strip ANSI escape codes from runners that colour output regardless.
+    output += stripVTControlCharacters(`${res.stdout || ''}${res.stderr || ''}`);
     timedOut = Boolean(res.error && res.error.code === 'ETIMEDOUT');
     if (res.error && !timedOut) output += res.error.message;
     if (res.error || res.status !== 0) break;
@@ -658,7 +696,7 @@ function redGreen(repo, candidateRoot, baseRoot, root, groups, data, links, lang
         if (link) links.push(link);
       }
     }
-    runner = detectRunner(candidateDir, runFiles);
+    runner = detectRunner(candidateDir, runFiles, candidateRoot);
   } else {
     const profile = PROFILE_BY_LANG.get(lang);
     for (const dir of [candidateDir, baseDir]) {

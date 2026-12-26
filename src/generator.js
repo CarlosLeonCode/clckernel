@@ -8,20 +8,37 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { readProjectConfig, globMatcher } = require('./config.js');
 const { createIO, runWithIO, activeIO, currentIO, registeredPaths, MANAGED_REGISTRY } = require('./io');
-const { FIRST_SESSION_SECTION } = require('./onboarding');
+const { FIRST_SESSION_SECTION, KERNEL_BUG_SECTION } = require('./onboarding');
+const { renderSafeguards, stackLines, extraLines } = require('./safeguards');
+const { sha256 } = require('./io');
+const { AGENTS_FILE, provideAgentsMd } = require('./agents-md');
 
 /**
  * Shell condition that decides at commit time whether an external tool runs.
  * Adapters declare it as `availableIf`; a tool without one falls back to
- * `command -v <extCLI or first word of the command>`. A compound condition
- * (&&, ||, ;, |) is grouped in braces so the redirect silences all of it —
- * `{ ...; }` is valid in both POSIX sh (husky hooks) and bash.
+ * `command -v <extCLI or first word of the command>`. Files the tool
+ * `requires` (relative to where it runs) are checked first. A compound
+ * condition (&&, ||, ;, |) is grouped in braces so the redirect silences all
+ * of it — `{ ...; }` is valid in both POSIX sh (husky hooks) and bash.
  * @param {object} tool - External tool descriptor
  * @returns {string}
  */
 function availabilityCondition(tool) {
-  const cond = (tool.availableIf || `command -v ${tool.extCLI || tool.command.split(/\s+/)[0]}`).trim();
+  const base = (tool.availableIf || `command -v ${tool.extCLI || tool.command.split(/\s+/)[0]}`).trim();
+  const cond = withRequiredFiles(tool, base);
   return /&&|\|\||;|\|/.test(cond) ? `{ ${cond}; }` : cond;
+}
+
+/**
+ * `cond` preceded by a `[ -f <file> ]` test for each file the tool
+ * `requires` (e.g. tsc without a tsconfig.json prints its help and exits 1).
+ * @param {object} tool - External tool descriptor
+ * @param {string} cond - Shell condition
+ * @returns {string}
+ */
+function withRequiredFiles(tool, cond) {
+  const files = (tool.requires || []).map(f => `[ -f ${shellQuote(f)} ]`);
+  return [...files, cond].join(' && ');
 }
 
 /**
@@ -73,7 +90,7 @@ function managedToolPaths(toolFiles) {
 }
 
 /**
- * Writes the registry (sdds/safe-update, decision 2): every kernel-owned file
+ * Writes the registry: every kernel-owned file
  * whose bytes are the kernel's after this run (tools/*, the hook, the skill),
  * with its sha256. Protected files are left out: their content is the
  * project's. The snapshot helpers (_changes.js/.py) drop these paths, and the
@@ -81,9 +98,14 @@ function managedToolPaths(toolFiles) {
  * @param {object} io - Active io session
  * @param {string} targetDir - Target project root
  */
-function writeManagedRegistry(io, targetDir) {
+function writeManagedRegistry(io, targetDir, technologies = [], extraGuards = [], agentsSections = {}, roleAgents = []) {
   const { version } = require('../package.json');
-  const registry = { kernelVersion: version, files: io.managedEntries() };
+  // roleAgents (the tools, sorted) is written only once opted in, so other registries keep their bytes.
+  const registry = {
+    kernelVersion: version, technologies, extraGuards, agentsSections,
+    ...(roleAgents.length > 0 ? { roleAgents } : {}),
+    files: io.managedEntries(),
+  };
   io.writeFile(path.join(targetDir, MANAGED_REGISTRY), JSON.stringify(registry, null, 2) + '\n');
 }
 
@@ -117,8 +139,7 @@ function isGuard(tool) {
 }
 
 /**
- * The manifest an install or update works with (sdds/update-no-additions,
- * decision 1). A fresh install keeps every guard. An update keeps only the
+ * The manifest an install or update works with. A fresh install keeps every guard. An update keeps only the
  * guards the project has: those in the hashed registry plus those present in
  * tools/ (a protected or project-owned file with a kernel guard's name is
  * still installed); an old path-list registry, or none, means present files
@@ -138,9 +159,51 @@ function selectGuards(io, tools, addGuards) {
     if (!isGuard(tool)) return true;
     const rel = `tools/${tool.path}`;
     if (addAll || add.has(tool.name) || registered.has(rel) || io.exists(rel)) return true;
+    if (newTechnology(io, tool)) {
+      io.noteDetected(`${tool.name} (${tool.technology})`);
+      return true;
+    }
     io.noteAvailable(tool.name);
     return false;
   });
+}
+
+/**
+ * True for a technology guard whose technology appeared since the last
+ * install/update: the registry records the technologies detected then; one
+ * not listed is new. A registry without the list (older releases) is a
+ * baseline: nothing is new on that run (its guards are listed as available,
+ * and the registry then records the current technologies), so a guard the
+ * project removed is not brought back.
+ * @param {object} io - Active io session (update)
+ * @param {object} tool - Manifest entry
+ * @returns {boolean}
+ */
+function newTechnology(io, tool) {
+  if (!Array.isArray(tool.technologies) || tool.technologies.length === 0) return false;
+  const known = io.registry.technologies;
+  if (!Array.isArray(known)) return false;
+  return tool.technologies.some(tech => !known.includes(tech));
+}
+
+/**
+ * Catalog guards outside the stack's manifest: the ones requested with --add-guards and the ones an earlier
+ * --add-guards recorded in the registry, as tool descriptors.
+ * @param {object} io - Active io session
+ * @param {Array} manifest - Guards of the stack's manifest
+ * @param {string[]|'all'} [addGuards]
+ * @returns {Array}
+ */
+function extraGuardTools(io, manifest, addGuards) {
+  const { bundledGuard } = require('./catalog');
+  const offered = new Set(manifest.filter(isGuard).map(tool => tool.name));
+  const names = [...new Set([...(Array.isArray(addGuards) ? addGuards : []), ...(io.registry.extraGuards || [])])];
+  return names.filter(name => !offered.has(name)).map(bundledGuard).filter(Boolean);
+}
+
+/** Technology ids of a detected config, sorted (recorded in the registry). */
+function detectedTechnologies(config) {
+  return [...new Set((config.techTools || []).flatMap(tool => tool.technologies || []))].sort();
 }
 
 /** Fallback files as guard descriptors (audit orchestrators excluded). */
@@ -172,7 +235,7 @@ function manifestGuardNames(targetDir, config) {
 }
 
 /**
- * Guard block every hook starts with (sdds/unified-discovery): the hook runs
+ * Guard block every hook starts with: the hook runs
  * no guard itself. It calls the audit orchestrators with --hook, and they
  * discover and run every guard once — the kernel guards installed for the
  * project and the project guards (top-level tools/ guards the kernel does not
@@ -212,7 +275,7 @@ function configureHooksPath(targetDir) {
 
 /**
  * configureHooksPath, also returning the command that activates the hook
- * when it was left inactive (sdds/onboarding: the Next steps repeat it).
+ * when it was left inactive (the Next steps repeat it).
  * @param {string} targetDir - Target project root
  * @returns {{ active: boolean, activate: string|null }}
  */
@@ -314,7 +377,7 @@ function writeHook(targetDir, isFront, commands, banner) {
   lines.push(...commands);
 
   // Generated per project: overwritten only when it still matches the
-  // registry's hash (sdds/safe-update, decision 3).
+  // registry's hash.
   const file = path.posix.join(useHusky ? '.husky' : GITHOOKS_DIR, 'pre-commit');
   const status = currentIO(targetDir).writeManaged(file, lines.join('\n') + '\n', { mode: '755' });
 
@@ -353,8 +416,7 @@ function shellQuote(value) {
 }
 
 /**
- * Hook line for an external tool of a part (sdds/fullstack-monorepo,
- * decision 4): it runs inside the part's dir, in a subshell so the cd does
+ * Hook line for an external tool of a part: it runs inside the part's dir, in a subshell so the cd does
  * not leak. A failing tool fails the subshell, and with it the hook under
  * `set -e`; a missing one prints a skip notice naming the dir.
  * @param {object} tool - External tool descriptor
@@ -387,7 +449,7 @@ function nodeBinOf(tool) {
 }
 
 /**
- * `if/elif` branches of a part's Node tool (sdds/monorepo-gaps, gap 1): the
+ * `if/elif` branches of a part's Node tool: the
  * part's own node_modules/.bin/<bin> first, then the one hoisted to the
  * repository root by npm/yarn/pnpm workspaces. The branch runs the binary it
  * found (not npx), with cwd = the part dir. The caller appends the else/fi.
@@ -401,12 +463,12 @@ function hoistedNodeBody(tool, bin, dir, local) {
   const args = withManagedExcludes(tool, local).slice(`npx ${bin}`.length);
   const up = dir.split('/').filter(Boolean).map(() => '..').join('/');
   return [`node_modules/.bin/${bin}`, `${up}/node_modules/.bin/${bin}`]
-    .map((exe, i) => `${i === 0 ? 'if' : 'elif'} [ -x ${exe} ]; then ${exe}${args};`)
+    .map((exe, i) => `${i === 0 ? 'if' : 'elif'} ${withRequiredFiles(tool, `[ -x ${exe} ]`)}; then ${exe}${args};`)
     .join(' ');
 }
 
 /**
- * Tool manifest of a multi-part repo (sdds/fullstack-monorepo, decision 3):
+ * Tool manifest of a multi-part repo:
  * the guards of every part, once each (by file), with the technology tools
  * before the user-defined rules (check_custom), then each part's external
  * tools tagged with the part dir.
@@ -487,8 +549,7 @@ function installOrchestrators(targetDir, copiedFiles) {
 
 /**
  * Shared modules the diff-based guards import from their own directory, by
- * guard language: the snapshot helper and the config reader it uses
- * (sdds/config-foundation), so a config added after install works without
+ * guard language: the snapshot helper and the config reader it uses, so a config added after install works without
  * `clckernel update`.
  */
 const SNAPSHOT_HELPERS = { '.js': ['_changes.js', '_config.js', 'yaml.js'], '.py': ['_changes.py', '_config.py', '_yaml.py'] };
@@ -543,7 +604,60 @@ function installToolsFromManifest(targetDir, manifest, config) {
     written.push(...installYamlModule(targetDir));
   }
   written.push(...installSnapshotHelpers(targetDir, copiedPaths));
+  written.push(...installGuardHelpers(targetDir, copiedPaths));
+  written.push(...installModuleTypeMarker(targetDir, written));
   return { installed, written };
+}
+
+/**
+ * Sibling modules a guard requires beyond the snapshot helpers: the JS/JSX source scanner of the guards that read code or tags.
+ */
+const GUARD_HELPERS = {
+  'check_query_efficiency.js': ['_jscode.js'],
+  'check_mcp_contracts.js': ['_jscode.js'],
+  'check_a11y.js': ['_jscode.js'],
+  'check_performance.js': ['_jscode.js'],
+  'check_seo.js': ['_jscode.js'],
+  'check_ui_reuse.js': ['_jscode.js'],
+  'check_responsive.js': ['_jscode.js'],
+};
+
+/**
+ * Copies the helpers (GUARD_HELPERS) of the guards copied into tools/.
+ * @param {string} targetDir - Target project root
+ * @param {string[]} copiedFiles - tools/ file names copied for this project
+ * @returns {string[]} File names written into tools/
+ */
+function installGuardHelpers(targetDir, copiedFiles) {
+  const helpers = new Set(copiedFiles.flatMap(f => GUARD_HELPERS[f] || []));
+  const written = [];
+  for (const file of helpers) {
+    const src = path.join(__dirname, '..', 'tools', file);
+    if (!fs.existsSync(src)) continue;
+    currentIO(targetDir).copyManaged(src, `tools/${file}`);
+    written.push(file);
+  }
+  return written;
+}
+
+/** tools/package.json the kernel writes next to its JS files. */
+const MODULE_TYPE_MARKER = `${JSON.stringify({ type: 'commonjs' }, null, 2)}\n`;
+
+/**
+ * Writes tools/package.json = { "type": "commonjs" } when any JS file was
+ * written into tools/. The guards are CommonJS; without their own package
+ * scope Node applies the project's, and a project with "type": "module" would
+ * load every tools/*.js as ESM and crash on require. Kernel-owned: an existing
+ * project tools/package.json is kept (the ownership rule in src/io.js).
+ *
+ * @param {string} targetDir - Target project root
+ * @param {string[]} writtenFiles - tools/ file names written for this project
+ * @returns {string[]} File names written into tools/
+ */
+function installModuleTypeMarker(targetDir, writtenFiles) {
+  if (!writtenFiles.some(f => path.extname(f) === '.js')) return [];
+  currentIO(targetDir).writeManaged('tools/package.json', MODULE_TYPE_MARKER);
+  return ['package.json'];
 }
 
 /**
@@ -630,6 +744,8 @@ function installFallbackTools(targetDir, projectType, keep = () => true) {
     written.push(...installYamlModule(targetDir));
   }
   written.push(...installSnapshotHelpers(targetDir, fallbackFiles));
+  written.push(...installGuardHelpers(targetDir, fallbackFiles));
+  written.push(...installModuleTypeMarker(targetDir, written));
   return { installed: [...installed], written };
 }
 
@@ -645,16 +761,22 @@ function generateFallbackHook(targetDir, projectType) {
 }
 
 /**
- * AGENTS.md of a multi-part repo (sdds/fullstack-monorepo, decision 6): one
+ * AGENTS.md of a multi-part repo: one
  * law with a table of the parts and each part's stack rules grouped.
  * @param {object} config - Multi-part config
+ * @param {{ installed: Set<string>, manifest: Set<string> }|null} [state] - Installed
+ *   guards (update); null: every manifest guard (install). See src/safeguards.js.
  * @returns {string}
  */
-function partsAgentsMd(config) {
+function partsAgentsMd(config, state = null) {
   const testRunner = "the part's test runner (see Parts)";
   const rows = config.parts.map(p => `| \`${p.dir}\` | ${p.adapter.name} | ${p.adapter.testRunner} |`).join('\n');
+  const covered = new Set();
   const sections = config.parts.map((p, i) => `### 2.${i + 1} Core AI Safeguards — \`${p.dir}\` (${p.adapter.name})
-${p.adapter.getSafeguards().map(s => `- ${s}`).join('\n')}`).join('\n\n');
+${stackLines(p.adapter.getSafeguards(p.styling), state, covered).map(s => `- ${s}`).join('\n')}`).join('\n\n');
+  const techLines = extraLines(config.techTools, state, covered);
+  const techSection = techLines.length === 0 ? '' : `\n\n### 2.${config.parts.length + 1} Technology guards (whole repository)
+${techLines.map(s => `- ${s}`).join('\n')}`;
   return `# CLC Kernel ${config.projectType.toUpperCase()} (${config.parts.length} parts) — AGENTS
 
 This document is the **authoritative law** for AI agents working in this repository.
@@ -688,10 +810,134 @@ ${rows}
 
 ## 2. Core AI Safeguards (per part)
 
-${sections}
+${sections}${techSection}
 
 ${commandTable(testRunner)}
+${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
+}
+
+/**
+ * Text of the `## ` section starting at `heading` (the heading line up to the
+ * next `## ` heading or the end), or null when the document has no such line.
+ * @param {string} text - Markdown document
+ * @param {string} heading - Full heading line, e.g. '## Parts'
+ * @returns {{ start: number, end: number, text: string }|null}
+ */
+function markdownSection(text, heading) {
+  let start = text.startsWith(`${heading}\n`) ? 0 : text.indexOf(`\n${heading}\n`);
+  if (start < 0) return null;
+  if (start > 0) start += 1;
+  const next = text.indexOf('\n## ', start + heading.length);
+  const end = next < 0 ? text.length : next + 1;
+  return { start, end, text: text.slice(start, end) };
+}
+
+/**
+ * The kernel-owned AGENTS.md sections of a detected config: the Parts table and the per-part
+ * safeguards of a multi-part repo, or section 2 of a single stack the base
+ * adapter renders. Each is { heading, text } as install writes it.
+ * @param {object} config - Detected config
+ * @param {{ installed: Set<string>, manifest: Set<string> }|null} [state] - Installed
+ *   guards (update); null: every manifest guard (install)
+ * @returns {Array<{ heading: string, text: string }>}
+ */
+function kernelAgentsSections(config, state = null) {
+  if (Array.isArray(config.parts) && config.parts.length > 0) {
+    const fresh = partsAgentsMd(config, state);
+    return ['## Parts', '## 2. Core AI Safeguards (per part)']
+      .map(heading => ({ heading, section: markdownSection(fresh, heading) }))
+      .filter(({ section }) => section)
+      .map(({ heading, section }) => ({ heading, text: section.text }));
+  }
+  const adapter = config.adapter;
+  if (!adapter || adapter.projectType === 'agent-os') return [];
+  const heading = `## 2. Core AI Safeguards (${adapter.name})`;
+  const lines = renderSafeguards(adapter.getSafeguards(config.styling), config.techTools, state).map(s => `- ${s}`).join('\n');
+  return [{ heading, text: `${heading}\n${lines}\n` }];
+}
+
+/** sha256 of a section's text as compared: without trailing whitespace. */
+const sectionHash = (text) => sha256(Buffer.from(text.trimEnd(), 'utf-8'));
+
+/**
+ * Keeps the kernel-owned sections of AGENTS.md (kernelAgentsSections) in step
+ * with the project, without overwriting edits:
+ *   - a section equal to the fresh text is left as it is;
+ *   - with `refresh` (update), a section whose text hashes to what the
+ *     registry recorded (the kernel wrote it and nobody edited it) is
+ *     rewritten; every other byte of the document is kept;
+ *   - a section that differs and was edited, or has no recorded hash (an
+ *     older install), keeps AGENTS.md untouched: the refreshed document is
+ *     written to AGENTS.md.clckernel-new (io.protect) instead.
+ * A section the document does not have is never added. When this run kept an
+ * AGENTS.md without kernel rules, the document is the proposal it wrote next
+ * to it, so accepting it gives the lines of the installed guards.
+ * @param {object} io - Active io session
+ * @param {string} targetDir - Project root
+ * @param {object} config - Detected config
+ * @param {{ installed: Set<string>, manifest: Set<string> }|null} state - See kernelAgentsSections
+ * @param {{ refresh?: boolean }} [options] - false (install): only record hashes
+ * @returns {object} heading -> sha256 of the section as the kernel last wrote it, for the registry
+ */
+function syncAgentsSections(io, targetDir, config, state, { refresh = false } = {}) {
+  const recorded = io.registry.agentsSections || {};
+  const { agentsRules, protected: kept, written } = io.plan();
+  const proposal = agentsRules === 'missing' ? kept.find(entry => entry.path === AGENTS_FILE) : null;
+  if (agentsRules === 'missing' && !proposal) return {}; // update.exclude
+  const current = io.read(path.join(targetDir, proposal ? proposal.newPath : AGENTS_FILE));
+  if (!current) return {};
+  // The sections of a document this run wrote are the kernel's.
+  const own = !!proposal || written.includes(AGENTS_FILE);
+  const original = current.toString('utf-8');
+  const hashes = {};
+  const pending = [];
+  let edited = false;
+  let text = original;
+  for (const { heading, text: fresh } of kernelAgentsSections(config, state)) {
+    const section = markdownSection(text, heading);
+    if (!section) continue;
+    if (section.text.trimEnd() === fresh.trimEnd()) {
+      hashes[heading] = sectionHash(fresh);
+      continue;
+    }
+    if (recorded[heading]) hashes[heading] = recorded[heading];
+    if (!refresh) continue;
+    if (!own && recorded[heading] !== sectionHash(section.text)) edited = true;
+    // The section keeps its own trailing blank lines (the spacing before the next heading).
+    const trailing = /\s*$/.exec(section.text)[0];
+    text = text.slice(0, section.start) + fresh.trimEnd() + trailing + text.slice(section.end);
+    pending.push({ heading, sha: sectionHash(fresh) });
+  }
+  if (pending.length === 0) return hashes;
+  if (edited) {
+    io.protect('AGENTS.md', text, 'kernel sections edited locally, or no recorded hash: merge the new safeguards by hand');
+    return hashes;
+  }
+  const status = proposal
+    ? io.protect(AGENTS_FILE, text, proposal.reason)
+    : io.writeFile(path.join(targetDir, AGENTS_FILE), text);
+  if (status !== 'excluded') {
+    for (const { heading, sha } of pending) hashes[heading] = sha;
+  }
+  return hashes;
+}
+
+/**
+ * Guard names a run leaves installed, and the ones the stack's full manifest
+ * offers: the input of the AGENTS.md safeguard lines (src/safeguards.js).
+ * @param {object} io - Active io session
+ * @param {Array} full - The stack's guards before selection (extras excluded)
+ * @param {Array} selected - The guards this run installed or kept
+ * @param {string[]} installedNames - Names installToolsFromManifest copied
+ * @returns {{ installed: Set<string>, manifest: Set<string> }}
+ */
+function installedState(io, full, selected, installedNames) {
+  const names = new Set(installedNames);
+  const installed = new Set(selected
+    .filter(tool => isGuard(tool) && names.has(tool.name) && io.exists(`tools/${tool.path}`))
+    .map(tool => tool.name));
+  return { installed, manifest: new Set(full.filter(isGuard).map(tool => tool.name)) };
 }
 
 /**
@@ -712,6 +958,7 @@ When given a command matching \`clckernel <action>\` or \`/clckernel <action>\`,
 | \`clckernel audit\` | Verification | Run \`npx clckernel audit [dir] [--change <name>]\` (every installed orchestrator: \`tools/audit.js\` and/or \`tools/audit.py\`) and output the Educational Summary; only \`--change\` writes the report to \`sdds/<name>/\`. |
 | \`clckernel doctor\` | Diagnostics | Run \`npx clckernel doctor [dir]\`: checks AGENTS.md, sdds/, tools/, the pre-commit hook and that the guard scripts load. |
 | \`clckernel commit <message>\` | Version Control | Run full audit, verify tests pass, ensure no changes outside SDD scope, and commit with conventional commits (never add AI attribution). |
+| \`clckernel report-bug <summary>\` | Kernel Bug | The root cause is in a kernel-owned file: never patch it here; offer a temporary \`.clckernel.yaml\` workaround, prepare a bug report and explain the fork + pull request path (or an issue), and wait for approval (\`reference/report-bug.md\`). |
 | \`clckernel guard create <name>\` | Safeguards | Scaffold a new guard script in the stack's native language in \`tools/guards/\`. |
 | \`clckernel update\` | Maintenance | Non-destructive update: run \`npx clckernel update [dir]\` (\`--dry-run\` previews, \`--add-guards <a,b\\|all>\` adds guards); refreshes kernel tools, hook, playbooks & symlinks (preserves SDDs, project guards, edited files & \`.clckernel.yaml\`). |
 | \`clckernel start\` | Setup | Scan codebase and propose a governance plan; if the harness is missing, install it with \`npx clckernel . --yes\`. \`.clckernel.yaml\` is optional: write it only for settings that differ from the defaults. |
@@ -721,12 +968,12 @@ When given a command matching \`clckernel <action>\` or \`/clckernel <action>\`,
 /**
  * Generate a harness for a target project from its detected stack
  * (`configOrNull`; null falls back to generic provisioning).
- * The project's .clckernel.yaml is read first (sdds/config-foundation): an
+ * The project's .clckernel.yaml is read first: an
  * invalid one throws its ConfigError before anything is written. A caller
  * that already read it (update, the CLI) passes `options.projectConfig`.
  * @param {string} targetDir - Project root
  * @param {object|null} configOrNull - Detected stack config
- * @param {{ dryRun?: boolean, knownHashes?: object, addGuards?: string[]|'all',
+ * @param {{ dryRun?: boolean, knownHashes?: object, addGuards?: string[]|'all', addAgents?: string[],
  *   projectConfig?: { file: string|null, config: object, warnings: string[] } }} [options]
  */
 function generateHarness(targetDir, configOrNull, options = {}) {
@@ -736,7 +983,7 @@ function generateHarness(targetDir, configOrNull, options = {}) {
     for (const warning of projectConfig.warnings) console.warn(`Warning: ${warning}`);
   }
   const withConfig = { ...options, projectConfig };
-  // One io session per install (sdds/safe-update): reuse the caller's (update)
+  // One io session per install: reuse the caller's (update)
   // or open one, real or dry-run.
   const active = activeIO();
   if (active) return generateHarnessWith(active, targetDir, configOrNull, withConfig);
@@ -765,9 +1012,7 @@ function generateHarnessWith(io, targetDir, configOrNull, options = {}) {
     // Directories and .gitignore as any adapter provisions them; the law file
     // is the multi-part one, never written over a project's own AGENTS.md.
     config.parts[0].adapter.provision(targetDir, { ...config, skipAgentsMd: true });
-    if (!io.exists(path.join(targetDir, 'AGENTS.md'))) {
-      io.writeFile(path.join(targetDir, 'AGENTS.md'), partsAgentsMd(config));
-    }
+    provideAgentsMd(io, targetDir, partsAgentsMd(config));
   } else if (config.adapter) {
     config.adapter.provision(targetDir, config);
   } else {
@@ -814,15 +1059,15 @@ Forged by **CLC Kernel: The AI Agent Governance Engine**.
 8. **PR** — Generate PR body.
 
 ## 2. Core AI Safeguards
-${isFront ? `- UI Component Reuse First (components/ui/ & semantic tokens)
+${isFront ? `- UI Component Reuse First protocol (agent-enforced; not checked by a guard for this stack)
 - Responsive & Mobile-First Adaptability Guard
 - SEO, GEO & Web Performance Guard
-- Next.js Clean Architecture Guard
+- Clean Architecture protocol (agent-enforced; no layer guard installed for this stack)
 - Secret & Client Exposure Guard
-- Accessibility & ARIA Guard (A11y)
-- Zod API Contract Guard
-- Next/Image & Tree-Shaking Guard
-- Storybook Coverage Guard
+- Accessibility & ARIA protocol (agent-enforced; not checked by a guard for this stack)
+- Zod API contracts (agent-enforced; \`clckernel update --add-guards check_api_contracts\` adds the guard)
+- Next/Image & Tree-Shaking protocol (agent-enforced; not checked by a guard for this stack)
+- Storybook story coverage (agent-enforced; \`clckernel update --add-guards check_storybook\` adds the guard)
 - Educational Audit Gate
 - Memory protocol (agent-enforced; Engram / Graphify optional, not checked by a guard)` : isGeneric ? `- Wait for Audit Gate
 - Secret Leak Guard (tools/scan_secrets.js, run by the pre-commit hook)
@@ -838,14 +1083,11 @@ ${isFront ? `- UI Component Reuse First (components/ui/ & semantic tokens)
 - Memory protocol (agent-enforced; Engram / Graphify optional, not checked by a guard)`}
 
 ${commandTable(testRunner)}
+${KERNEL_BUG_SECTION}
 ${FIRST_SESSION_SECTION}`;
-    // Guard: never overwrite an existing project-customized AGENTS.md.
-    // This prevents clckernel update from replacing project-specific
+    // A project's own AGENTS.md is never overwritten: it holds
     // invariants the template cannot know about.
-    if (!io.exists(path.join(targetDir, 'AGENTS.md'))) {
-      io.writeFile(path.join(targetDir, 'AGENTS.md'), agentsContent);
-    }
-
+    provideAgentsMd(io, targetDir, agentsContent);
   }
 
   // Steps 2-3: Install tools and generate the pre-commit hook from the same
@@ -855,34 +1097,93 @@ ${FIRST_SESSION_SECTION}`;
   let installedGuards;
   let hook;
   // On update only the guards the project has (plus --add-guards) are
-  // installed and run (sdds/update-no-additions, decisions 1 and 4).
+  // installed and run.
   const { addGuards } = options;
+  let extras = [];
+  let state = null;
   if (multiPart) {
     const full = buildPartsManifest(config.parts, config.techTools || [], targetDir);
-    const manifest = { ...full, guards: selectGuards(io, full.guards, addGuards) };
+    extras = extraGuardTools(io, full.guards, addGuards);
+    const manifest = { ...full, guards: selectGuards(io, [...full.guards, ...extras], addGuards) };
     const { installed, written } = installToolsFromManifest(targetDir, manifest.guards, config);
     installedGuards = installed;
+    state = installedState(io, full.guards, manifest.guards, installed);
     hook = generatePartsHook(config, targetDir, manifest, managedToolPaths(written));
   } else if (config.adapter) {
-    const manifest = selectGuards(io, buildToolManifest(config.adapter, config.techTools || [], targetDir), addGuards);
+    const full = buildToolManifest(config.adapter, config.techTools || [], targetDir);
+    extras = extraGuardTools(io, full, addGuards);
+    const manifest = selectGuards(io, [...full, ...extras], addGuards);
     const { installed, written } = installToolsFromManifest(targetDir, manifest, config);
     installedGuards = installed;
+    state = installedState(io, full, manifest, installed);
     hook = generateHookFromManifest(config.adapter, targetDir, manifest, managedToolPaths(written));
   } else {
-    const kept = new Set(selectGuards(io, fallbackGuards(config.projectType), addGuards).map(tool => tool.path));
+    const fallback = fallbackGuards(config.projectType);
+    const kept = new Set(selectGuards(io, fallback, addGuards).map(tool => tool.path));
     const keep = file => /^audit\./.test(file) || kept.has(file);
     const { installed } = installFallbackTools(targetDir, config.projectType, keep);
+    extras = extraGuardTools(io, fallback, addGuards);
+    if (extras.length > 0) installed.push(...installToolsFromManifest(targetDir, extras, config).installed);
     installedGuards = installed;
     hook = generateFallbackHook(targetDir, config.projectType);
   }
 
   // Step 4: Install LLM Conversational CLI & Agent Context
   installAgenticCLI(targetDir, projectConfig.config.mirrors.list);
+  // Role agents: only with update --add-agents <tools>, then refreshed by every run.
+  const roleAgents = installRoleAgents(io, options.addAgents || [], io.registry.roleAgents,
+    projectConfig.config.agents.models);
 
-  // Step 5: Record what the kernel owns now, with hashes.
-  writeManagedRegistry(io, targetDir);
+  // Step 5: The kernel-owned AGENTS.md sections follow the installed guards on
+  // update (an edited one is kept, its proposal goes to AGENTS.md.clckernel-new);
+  // install records what it wrote. Rendered on install with every manifest guard.
+  const update = io.mode === 'update';
+  const agentsSections = syncAgentsSections(io, targetDir, config, update ? state : null, { refresh: update });
+
+  // Step 6: Record what the kernel owns now, with hashes.
+  const extraNames = extras.map(tool => tool.name).filter(name => installedGuards.includes(name)).sort();
+  writeManagedRegistry(io, targetDir, detectedTechnologies(config), extraNames, agentsSections, roleAgents);
 
   return { installedGuards, hook };
+}
+
+/**
+ * Installs or refreshes the role agents (clckernel-builder, clckernel-explorer)
+ * of each tool as kernel-owned files: an edited one is kept and the new version
+ * goes to <file>.clckernel-new. A `requested` tool (update --add-agents) gets
+ * both files; a `recorded` tool (the registry's roleAgents) refreshes only the
+ * files the project kept: one it deleted is its decision, as with a deleted IDE
+ * mirror, and is noted as skipped. A tool with no file kept leaves the list.
+ * A model set in agents.models is written into that tool's file; otherwise the
+ * shipped file (templates/role-agents/<tool>/) is copied as is.
+ * @param {object} io - Active io session
+ * @param {string[]} requested - Tools of update --add-agents
+ * @param {string[]} recorded - Tools the registry records
+ * @param {object} models - agents.models of .clckernel.yaml
+ * @returns {string[]} The tools the run leaves installed, sorted
+ */
+function installRoleAgents(io, requested, recorded, models = {}) {
+  const { ROLES, ROLE_AGENT_TOOLS, projectPath, templatePath, renderRoleAgent } = require('./role-agents');
+  const installed = [];
+  for (const tool of ROLE_AGENT_TOOLS) {
+    const wanted = requested.includes(tool);
+    if (!wanted && !recorded.includes(tool)) continue;
+    let kept = false;
+    for (const role of ROLES) {
+      const rel = projectPath(tool, role);
+      if (!wanted && !io.exists(rel)) {
+        io.noteRoleAgentSkipped(rel);
+        continue;
+      }
+      const model = (models[tool] || {})[role];
+      if (model) io.writeManaged(rel, renderRoleAgent(tool, role, model));
+      else io.copyManaged(templatePath(tool, role), rel);
+      kept = true;
+    }
+    if (kept) installed.push(tool);
+  }
+  io.noteRoleAgents(installed);
+  return installed;
 }
 
 /** AI IDE mirrors (symlinks to AGENTS.md) install creates when the config lists none. */
@@ -938,7 +1239,7 @@ function installAgenticCLI(targetDir, mirrors) {
       // Only replace an existing symlink (a stale mirror needs refreshing).
       // A regular file belongs to the consumer: unlinking it would destroy
       // their own rules, so leave it in place instead. An update never
-      // creates a mirror the project does not have (sdds/update-no-additions).
+      // creates a mirror the project does not have.
       io.mirror(relPath, linkPath);
     } catch (e) {
       // Ignorar fallos de permisos o symlinks existentes
@@ -946,4 +1247,6 @@ function installAgenticCLI(targetDir, mirrors) {
   });
 }
 
-module.exports = { generateHarness, generateHookFromManifest, buildToolManifest, configureHooksPath, manifestGuardNames };
+module.exports = {
+  generateHarness, generateHookFromManifest, buildToolManifest, configureHooksPath, manifestGuardNames, syncAgentsSections,
+};

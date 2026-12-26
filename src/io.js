@@ -1,5 +1,5 @@
 /**
- * CLC Kernel — Single write point for install and update (sdds/safe-update).
+ * CLC Kernel — Single write point for install and update.
  *
  * Every write the harness makes in a project goes through an `io` session:
  * files, copies, symlinks, moves, removals, .gitignore and git config. A real
@@ -15,6 +15,9 @@
  *   version the kernel published (known-hashes) -> overwrite
  *   anything else                              -> keep it, write <file>.clckernel-new
  *
+ * JS and Python files get the kernel-owned lint pragmas (src/managed-header.js)
+ * before the rule is applied, so install and update write the same bytes.
+ *
  * The registry (tools/.clckernel-managed.json) records, per owned file, the
  * sha256 of what the kernel last wrote: { kernelVersion, files: [{ path, sha256 }] }.
  * The older format (a sorted array of paths) is still read; it carries no hashes.
@@ -27,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { withManagedHeader } = require('./managed-header');
 
 const MANAGED_REGISTRY = 'tools/.clckernel-managed.json';
 const NEW_SUFFIX = '.clckernel-new';
@@ -46,24 +50,41 @@ function loadKnownHashes() {
 /**
  * Reads the registry in either format.
  * @param {string} root - Project root
- * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string> }}
+ * @returns {{ format: 'none'|'list'|'hashed', paths: string[], hashes: Map<string, string>, kernelVersion: string|null, technologies: string[]|null, extraGuards: string[], agentsSections: object, roleAgents: string[] }}
  */
 function readRegistry(root) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(path.join(root, MANAGED_REGISTRY), 'utf-8'));
   } catch {
-    return { format: 'none', paths: [], hashes: new Map() };
+    return { format: 'none', paths: [], hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: [] };
   }
   if (Array.isArray(data)) {
-    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map() };
+    return { format: 'list', paths: data.filter((f) => typeof f === 'string'), hashes: new Map(), kernelVersion: null, technologies: null, extraGuards: [], agentsSections: {}, roleAgents: [] };
   }
   const files = data && Array.isArray(data.files) ? data.files : [];
   const hashes = new Map();
   for (const f of files) {
     if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') hashes.set(f.path, f.sha256);
   }
-  return { format: 'hashed', paths: [...hashes.keys()], hashes };
+  // Kernel version of the last install/update (update reports what is newer); null without the field.
+  const kernelVersion = data && typeof data.kernelVersion === 'string' ? data.kernelVersion : null;
+  // Technologies detected by the last install/update; null when the registry predates the field.
+  const technologies = data && Array.isArray(data.technologies) ? data.technologies.filter((t) => typeof t === 'string') : null;
+  // Catalog guards added with --add-guards outside the stack's manifest (REQ-7).
+  const extraGuards = data && Array.isArray(data.extraGuards) ? data.extraGuards.filter((t) => typeof t === 'string') : [];
+  // sha256 of each kernel AGENTS.md section as the kernel last wrote it (heading -> hash).
+  const agentsSections = {};
+  if (data && data.agentsSections && typeof data.agentsSections === 'object' && !Array.isArray(data.agentsSections)) {
+    for (const [heading, sha] of Object.entries(data.agentsSections)) if (typeof sha === 'string') agentsSections[heading] = sha;
+  }
+  // Role agents opted in with update --add-agents <tools>; later runs refresh them.
+  // `true` was written before the list existed, when only Claude Code had them.
+  const { ROLE_AGENT_TOOLS } = require('./role-agents');
+  let roleAgents = [];
+  if (data && data.roleAgents === true) roleAgents = ['claude'];
+  else if (data && Array.isArray(data.roleAgents)) roleAgents = ROLE_AGENT_TOOLS.filter((tool) => data.roleAgents.includes(tool));
+  return { format: 'hashed', paths: [...hashes.keys()], hashes, kernelVersion, technologies, extraGuards, agentsSections, roleAgents };
 }
 
 /**
@@ -84,7 +105,7 @@ function registeredPaths(root) {
  * @param {boolean} [options.dryRun] - Record only, never write
  * @param {object} [options.knownHashes] - { path: [sha256] } (defaults to src/known-hashes.json)
  * @param {'install'|'update'} [options.mode] - An update never adds guards or
- *   mirrors the project does not have (sdds/update-no-additions)
+ *   mirrors the project does not have
  * @param {(rel: string) => boolean} [options.exclude] - Root-relative POSIX
  *   paths never touched (the config's update.exclude)
  */
@@ -97,10 +118,16 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
   const decisions = new Map(); // rel -> { status, sha }
   const plan = {
     written: [], unchanged: [], protected: [], moved: [], removed: [], gitignore: [], gitConfig: [],
-    // sdds/update-no-additions: what update left out on purpose.
-    available: [], mirrorsSkipped: [], trackedNotIgnored: [],
-    // sdds/config-foundation: paths the config's update.exclude keeps out.
+    // what update left out on purpose.
+    available: [], mirrorsSkipped: [], roleAgentsSkipped: [], trackedNotIgnored: [],
+    // guards update adds for technologies detected since the last run.
+    detected: [],
+    // paths the config's update.exclude keeps out.
     excluded: [],
+    // tools whose role agents (clckernel-builder, clckernel-explorer) the run leaves installed; update --add-agents adds more.
+    roleAgents: [],
+    // whether AGENTS.md has the kernel rules after the run: 'present' | 'missing' (src/agents-md.js).
+    agentsRules: null,
   };
 
   const rel = (abs) => toPosix(path.relative(projectRoot, abs));
@@ -192,7 +219,8 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
   }
 
   /**
-   * Writes a kernel-owned file under the ownership rule.
+   * Writes a kernel-owned file under the ownership rule, with the kernel-owned
+   * lint pragmas when it is a JS or Python file (src/managed-header.js).
    * @param {string} relPath - Path relative to the project root
    * @param {string|Buffer} content
    * @param {{ mode?: string }} [options]
@@ -202,7 +230,7 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     const relKey = toPosix(relPath);
     const dest = abs(relKey);
     if (excluded(dest)) return 'excluded';
-    const bytes = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf-8');
+    const bytes = withManagedHeader(relKey, Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf-8'));
     const sha = sha256(bytes);
     const prior = decisions.get(relKey);
     if (prior && prior.sha === sha) return prior.status;
@@ -243,6 +271,22 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     }
     decisions.set(relKey, { status, sha });
     return status;
+  }
+
+  /**
+   * Keeps a project file the kernel would rewrite (e.g. AGENTS.md with an
+   * edited kernel section): `relPath` is left as it is and the kernel's
+   * proposal is written next to it as <file>.clckernel-new, a protected entry
+   * of the plan. A dry run only records it.
+   * @returns {'protected'|'excluded'}
+   */
+  function protect(relPath, content, reason) {
+    const relKey = toPosix(relPath);
+    if (excluded(abs(relKey))) return 'excluded';
+    const newPath = relKey + NEW_SUFFIX;
+    put(abs(newPath), Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf-8'));
+    if (!plan.protected.some((x) => x.path === relKey)) plan.protected.push({ path: relKey, newPath, reason });
+    return 'protected';
   }
 
   /** writeManaged with the bytes of a bundled file. */
@@ -290,6 +334,26 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
   /** Records a guard of the manifest the project has not installed. */
   function noteAvailable(name) {
     note(plan.available, name);
+  }
+
+  /** Records a guard update adds because its technology appeared since the last run. */
+  function noteDetected(entry) {
+    note(plan.detected, entry);
+  }
+
+  /** Records the tools whose role agents the run leaves installed. */
+  function noteRoleAgents(tools) {
+    plan.roleAgents = [...tools];
+  }
+
+  /** Records a role agent the project deleted, which update leaves out. */
+  function noteRoleAgentSkipped(rel) {
+    note(plan.roleAgentsSkipped, rel);
+  }
+
+  /** Records whether AGENTS.md has the kernel rules after the run. */
+  function noteAgentsRules(status) {
+    plan.agentsRules = status;
   }
 
   /** Records a .gitignore entry left out because the project tracks that path. */
@@ -356,10 +420,15 @@ function createIO({ root, dryRun = false, knownHashes = loadKnownHashes(), mode:
     writeFile,
     writeManaged,
     copyManaged,
+    protect,
     symlink,
     mirror,
     noteAvailable,
+    noteDetected,
     noteTrackedNotIgnored,
+    noteRoleAgents,
+    noteRoleAgentSkipped,
+    noteAgentsRules,
     remove,
     move,
     appendGitignore,

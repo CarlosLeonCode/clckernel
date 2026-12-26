@@ -1,24 +1,29 @@
 {
   "name": "clckernel",
-  "version": "1.2.19",
+  "version": "2.4.2",
   "description": "CLC Kernel — The Universal Polyglot AI Agent Governance Engine (Next.js, FastAPI, Django, Astro, Rails, Go, Rust, Laravel).",
   "main": "./bin/cli.js",
   "files": [
     "bin",
     "src",
     "tools",
+    "!**/__pycache__",
     ".agents/skills/clckernel_cli",
+    "templates",
     "README.md",
     "README.es.md",
     "LICENSE",
+    "LICENSE-EXCEPTION.md",
+    "NOTICE",
+    "TRADEMARKS.md",
     "CHANGELOG.md"
   ],
   "bin": {
     "clckernel": "bin/cli.js",
     "create-clckernel": "bin/cli.js",
     "clc-kernel": "bin/cli.js",
-    "clc-forge": "bin/cli.js",
-    "create-clc-forge": "bin/cli.js"
+    "clc-forge": "bin/deprecated.js",
+    "create-clc-forge": "bin/deprecated.js"
   },
   "keywords": [
     "clckernel",
@@ -42,7 +47,7 @@
     "safeguards"
   ],
   "author": "Carlos Leon Code",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CarlosLeonCode/clc_forge.git"
@@ -62,6 +67,6 @@
     "website:build": "npm --prefix website run build"
   },
   "dependencies": {
-    "@clack/prompts": "^1.8.1"
+    "@clack/prompts": "^0.11.0"
   }
 }

@@ -23,6 +23,8 @@ AI-governance harness (Node >= 18, CommonJS, one runtime dependency: `@clack/pro
    `sdds/{change-name}/`; without `--change` nothing is written).
 6. **DoD** — tests green, docs updated (README.md, README.es.md, AGENTS.md, playbooks, CHANGELOG `[Unreleased]`),
    `npm run website:build` when `website/` changed.
+   Then `node bin/cli.js journal {change-name} .` and fill in the entry (`docs/Journal/<YYYY>/`, ≤80 lines,
+   Context/Decision/Alternatives/Consequences, no local paths or `sdds/` links); it goes in the same commit.
 7. **Commit** — Conventional Commits, never AI attribution (no `Co-Authored-By` for an AI tool). The hook runs.
 8. **PR** — template + Conventional Commit title.
 
@@ -42,6 +44,9 @@ AI-governance harness (Node >= 18, CommonJS, one runtime dependency: `@clack/pro
 ## 3. Repository rules
 - **Known hashes:** after changing anything under `tools/` or `.agents/skills/clckernel_cli/`, run
   `node scripts/build-known-hashes.js` (a test fails until `src/known-hashes.json` is rebuilt).
+- **Lint pragmas:** `writeManaged` (src/io.js) prefixes every kernel-owned JS/Python file it writes with the
+  file-level pragmas in `src/managed-header.js`; never add them to the sources in `tools/`. Keep those sources
+  clean under the common default rule sets (`test/managed_lint_pragmas.test.js`).
 - **Golden snapshot:** `test/fixtures/single_stack_snapshot.json` pins what single-stack installs write
   (config, hook, AGENTS.md, tools/). Regenerate it only deliberately, check the diff is exactly the intended
   change, and note why in `test/parts_single_stack.test.js`.
@@ -64,5 +69,5 @@ When given `clckernel <action>` or `/clckernel <action>`, follow the matching pl
 | `clckernel doctor` | Diagnostics | `node bin/cli.js doctor .` |
 | `clckernel commit <message>` | Version Control | Tests and audit green, changes within the SDD scope, Conventional Commit without AI attribution; the hook must pass (never `--no-verify`). |
 | `clckernel guard create <name>` | Safeguards | Scaffold a guard in `tools/` with JS/Python parity and tests. |
-| `clckernel update` | Maintenance | `node bin/cli.js update <dir> [--dry-run] [--add-guards <a,b\|all>]` against a consumer checkout. |
+| `clckernel update` | Maintenance | `node bin/cli.js update <dir> [--dry-run] [--add-guards <a,b\|all>] [--add-agents <tools\|all>]` against a consumer checkout. |
 | `clckernel start` | Setup | Not needed here: this repository is the kernel itself. |

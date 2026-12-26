@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Modular Audit Orchestrator — Python
-The single place that decides which guards run (sdds/unified-discovery):
+The single place that decides which guards run:
 `clckernel audit` and agents run it, the pre-commit hook runs it with --hook.
 Same discovery, same guards, each exactly once:
   - top-level tools/ guards: check_*, scan_*, verify_* or *_guard, .py/.js;
@@ -11,9 +11,11 @@ tools/audit.js is not installed: then audit.py runs them too, with node.
 A top-level guard of this language that defines check() is called in
 process; every other guard runs as a process (exit code decides, a JSON
 result is optional). A guard listed in the managed registry but missing on
-disk fails the run. Results are grouped into 4 lenses.
+disk fails the run. Results are grouped into 4 lenses. Every guard runs with
+CLCKERNEL_GUARD set to its file name without extension, so the snapshot
+helpers (_changes) apply that guard's `guard_exclude` from .clckernel.yaml.
 
-CLI (sdds/audit-cli): audit.py [targetDir] [--hook] [--change <name>] [--staged]
+CLI: audit.py [targetDir] [--hook] [--change <name>] [--staged]
   (none)           print the 4-lens summary; write nothing
   --change <name>  also write sdds/<name>/05-audit-report.md and
                    audit-receipt.json (<name>: one safe path segment);
@@ -47,6 +49,7 @@ REGISTRY_FILE = ".clckernel-managed.json"
 USAGE = "usage: audit.py [targetDir] [--hook] [--change <name>] [--staged]"
 CHANGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 GUARD_STEM = re.compile(r"^(check|scan|verify)_")
+GUARD_ENV = "CLCKERNEL_GUARD"  # read by _changes.current_guard()
 
 # Runs a JS guard that exports a function (module contract) as a process:
 # prints its result as JSON and exits with its exitCode.
@@ -84,6 +87,7 @@ LENS_MAP = {
     "redis_guard": "security",
     "celery_guard": "security",
     "postgres_guard": "security",
+    "check_risk_spec": "security",
     # Architecture
     "check_architecture": "architecture",
     "check_custom": "architecture",
@@ -133,7 +137,7 @@ def discover_guards(tools_dir: pathlib.Path) -> list[pathlib.Path]:
 
 def discover_project_guards(tools_dir: pathlib.Path) -> list[pathlib.Path]:
     """
-    Project guards (sdds/domain-agnostic, decision 3): every *.py and *.js
+    Project guards: every *.py and *.js
     file in tools/guards/, alphabetical.
     """
     return [f for f in _regular_files(tools_dir / "guards") if f.suffix in PROJECT_GUARD_RUNNERS]
@@ -171,7 +175,7 @@ def _exports_module(path: pathlib.Path) -> bool:
 
 def plan_guards(tools_dir: pathlib.Path) -> list[dict]:
     """
-    The guards this orchestrator runs (sdds/unified-discovery), in order:
+    The guards this orchestrator runs, in order:
     top-level guards, then tools/guards/*. mode 'module' = a top-level .py
     guard that defines check(): called in process; 'process' = any other
     guard of a language this orchestrator owns (.py, plus .js when
@@ -246,8 +250,9 @@ def run_project_guard(guard_path: pathlib.Path, target_dir: str) -> dict:
         args = [runner, "-e", JS_MODULE_RUNNER, str(guard_path)]
     else:
         args = [runner, str(guard_path)]
+    env = {**os.environ, GUARD_ENV: fallback_name}
     try:
-        proc = subprocess.run(args, cwd=target_dir, capture_output=True, text=True)
+        proc = subprocess.run(args, cwd=target_dir, capture_output=True, text=True, env=env)
     except OSError as exc:
         return {
             "exit_code": 1, "skipped": False, "crashed": True, "name": fallback_name, "lens": fallback_lens,
@@ -290,11 +295,24 @@ def run_project_guard(guard_path: pathlib.Path, target_dir: str) -> dict:
 
 def run_guard(guard_path: pathlib.Path, target_dir: str) -> dict:
     """
-    Run a single guard module by dynamic import and call its check() function.
+    Run a single guard module by dynamic import and call its check() function,
+    with CLCKERNEL_GUARD naming it (restored afterwards).
     Returns a normalized result dict on success, or a FAILED result if it cannot run.
     """
     guard_name = guard_path.stem  # e.g. "check_scope"
+    previous = os.environ.get(GUARD_ENV)
+    os.environ[GUARD_ENV] = guard_name
+    try:
+        return _call_check(guard_path, guard_name, target_dir)
+    finally:
+        if previous is None:
+            os.environ.pop(GUARD_ENV, None)
+        else:
+            os.environ[GUARD_ENV] = previous
 
+
+def _call_check(guard_path: pathlib.Path, guard_name: str, target_dir: str) -> dict:
+    """Load the guard module and call its check() (run_guard's body)."""
     try:
         spec = importlib.util.spec_from_file_location(guard_name, str(guard_path))
         if spec is None or spec.loader is None:
@@ -344,7 +362,7 @@ def run_guard(guard_path: pathlib.Path, target_dir: str) -> dict:
         }
 
 
-# ── Result levels (sdds/audit-cli) ───────────────────────────────────────────
+# ── Result levels ───────────────────────────────────────────
 
 def _is_failed(r: dict) -> bool:
     """A guard that ran and did not pass (skipped guards never fail)."""
@@ -650,7 +668,7 @@ def _print_hook_summary(results: list[dict]) -> None:
         print(f"clckernel: {status} {result.get('name', 'unknown')}: {data.get('message', '')}")
         if not _is_failed(result):
             continue
-        details = _violation_lines(data) or [l for l in (result.get("output") or "").rstrip().split("\n") if l]
+        details = _violation_lines(data) or [ln for ln in (result.get("output") or "").rstrip().split("\n") if ln]
         for line in details:
             print(f"    {line}")
 

@@ -24,7 +24,7 @@ $ npx clckernel . --yes    # non-interactive (--dry-run prints the plan, writes 
       {
         id: "after-install",
         title: "What Happens After Install",
-        desc: "A real install (not --dry-run) ends with a Next steps block built from what was installed. When the hook is not active (no git repository, a subdirectory, or core.hooksPath owned by another hook manager), step 1 prints the activation command first. Step 2 lists only the mirrors this run wrote. Every generated AGENTS.md ends with a 'First session after install' section, read by every agent through its mirror (Claude Code, Gemini, Cursor, Copilot, Antigravity; Windsurf when .windsurfrules is in mirrors.list) or directly. While tools/.clckernel-managed.json exists and .clckernel.yaml does not, the agent does the user's request first; otherwise it explains what is installed and asks ONE question: run start or keep the defaults. Keeping the defaults writes a comment-only .clckernel.yaml, so the question is not asked again. update never rewrites an existing AGENTS.md, so projects installed earlier do not get this section.",
+        desc: "A real install (not --dry-run) ends with a Next steps block built from what was installed. When the hook is not active (no git repository, a subdirectory, or core.hooksPath owned by another hook manager), step 1 prints the activation command first. When the project already had its own AGENTS.md without the kernel rules, it is kept and a first step says that AGENTS.md.clckernel-new holds the rules followed by its text. Step 2 lists only the mirrors this run wrote. Every generated AGENTS.md ends with a 'First session after install' section, read by every agent through its mirror (Claude Code, Gemini, Cursor, Copilot, Antigravity; Windsurf when .windsurfrules is in mirrors.list) or directly. While tools/.clckernel-managed.json exists and .clckernel.yaml does not, the agent does the user's request first; otherwise it explains what is installed and asks ONE question: run start or keep the defaults. Keeping the defaults writes a comment-only .clckernel.yaml, so the question is not asked again. update rewrites only the safeguard sections you did not edit in an existing AGENTS.md, so projects installed earlier do not get this section.",
         code: `$ npx clckernel . --yes
 ...
 Next steps
@@ -35,12 +35,14 @@ Next steps
      AGENTS.md mirrors written for: Claude Code (CLAUDE.md), Gemini (GEMINI.md), Cursor, Copilot, Antigravity.
   3. Run npx clckernel audit anytime to see every guard's result.
   4. Project-specific checks go in tools/guards/ (the hook and the audit run them).
-  5. Later, preview kernel updates with npx clckernel update --dry-run.`,
+  5. Later, preview kernel updates with npx clckernel update --dry-run.
+  6. Optional role agents (an SDD builder and a read-only explorer) for the AI tools your team uses:
+     npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all>`,
       },
       {
         id: "doctor",
         title: "Health Diagnostic (Doctor)",
-        desc: "Checks AGENTS.md, sdds/, docs/Journal/, tools/, the pre-commit hook, that each tools/check_* guard loads (JS) or parses (Python), and the orchestrators' imports.",
+        desc: "Checks AGENTS.md, sdds/, docs/Journal/, tools/, the pre-commit hook, that each tools/check_* guard loads (JS) or parses (Python), and the orchestrators' imports. An AGENTS.md without the kernel rules is a [WARN], not a failure.",
         code: `$ npx clckernel doctor
 
   ✔ [PASS] AGENTS.md law document
@@ -64,7 +66,7 @@ echo "Running CLC Kernel Next.js (App Router) Safeguards..."
 [ -f tools/audit.js ] || [ -f tools/audit.py ] || { echo "clckernel: no audit orchestrator in tools/" >&2; exit 1; }
 if [ -f tools/audit.js ]; then node tools/audit.js --hook; fi
 if [ -f tools/audit.py ]; then python3 tools/audit.py --hook; fi
-if [ -x node_modules/.bin/tsc ] >/dev/null 2>&1; then npx tsc --noEmit; else echo "clckernel: tsc not available, skipped"; fi
+if { [ -f 'tsconfig.json' ] && [ -x node_modules/.bin/tsc ]; } >/dev/null 2>&1; then npx tsc --noEmit; else echo "clckernel: tsc not available, skipped"; fi
 if [ -x node_modules/.bin/lint-staged ] >/dev/null 2>&1; then npx lint-staged; else echo "clckernel: lint not available, skipped"; fi`,
       },
       {
@@ -91,7 +93,9 @@ $ clckernel audit            -> npx clckernel audit [dir] [--change <name>]: eve
 $ clckernel doctor           -> npx clckernel doctor [dir]: AGENTS.md, sdds/, tools/, the hook, guard scripts load
 $ clckernel commit <message> -> Pre-flight audit, SDD scope check & Conventional Commit
 $ clckernel guard create <n> -> Scaffolds custom guard script in stack native language
-$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--add-guards <a,b|all>]
+$ clckernel update           -> npx clckernel update [dir] [--dry-run] [--json] [--add-guards <a,b|all>] [--add-agents <tools|all>]
+$ clckernel journal <change> -> npx clckernel journal <change> [dir]: creates docs/Journal/<YYYY>/<timestamp>-<change>.md
+                                to fill in from the SDD (Context, Decision, Alternatives, Consequences)
 $ clckernel start            -> Agent: detects the stack, installs the harness if missing (npx clckernel . --yes);
                                 keeping the defaults writes a comment-only .clckernel.yaml`,
       },
@@ -109,6 +113,30 @@ $ npx clckernel update
 ✔ Refreshes: the kernel files you have (tools/, pre-commit hook, .agents/skills/, IDE mirrors)
 🔒 Kept: sdds/, project guards (tools/guards/), .clckernel.yaml, and kernel files you edited
    (the new version is written next to them as <file>.clckernel-new)`,
+      },
+      {
+        id: "role-agents",
+        title: "Role Agents (Optional)",
+        desc: "npx clckernel update --add-agents <claude,codex,copilot,cursor,gemini,opencode|all> installs two subagents for each tool named, in the folder and format that tool documents: .claude/agents/ (Claude Code), .cursor/agents/ (Cursor), .gemini/agents/ (Gemini CLI), .codex/agents/ (Codex, TOML), .github/agents/ (GitHub Copilot, *.agent.md) and .opencode/agents/ (OpenCode). Every tool gets the same body: clckernel-builder implements an approved SDD, given its path, with TDD, touching only the files under ## Allowed files; never commits or uses --no-verify; returns DONE, BLOCKED or NEEDS_CONTEXT with the test command and its output. clckernel-explorer searches read-only and cites path:line. Those rules are instructions; what each file makes the tool enforce: Claude Code, builder on sonnet without the Agent tool and explorer on haiku with Read, Glob, Grep; Cursor, explorer readonly: true; Gemini CLI, explorer limited to read_file and grep_search; Codex, explorer with the shell tool off, but Codex has no read-only sandbox for a subagent, so its explorer is read-only only by instruction; GitHub Copilot, builder tools read, edit, search, execute (no agent) and explorer read, search; OpenCode, explorer denies edit and shell, builder denies subagent. Models: the Claude Code files set sonnet and haiku; the other files set no model, so the subagent runs on the main agent's model and there is no model saving. A project picks one per tool with agents.models in .clckernel.yaml; clckernel does not check the ids and does not measure cost. The registry records the tools as roleAgents and later updates refresh their files; an edited one is kept and the new version goes to <file>.clckernel-new; one the project deleted is not recreated (--add-agents <tool> brings it back). A plain update or a fresh install never creates them. The feature and fix playbooks carry a tool -> file table: when the tool running them has its clckernel-builder file, it delegates by name with the SDD path, then runs the tests and reads the diff itself; otherwise it implements the SDD itself. Cursor's docs say it also reads .claude/agents/ (with .cursor/agents/ taking precedence); this is not verified here. The SDD contract sections (## Allowed files, ## Do not load), the closing report and check_scope apply to every agent; quality still comes from the spec, the tests and the hook.",
+        code: `$ npx clckernel update . --add-agents claude,cursor
+Written:
+   • .claude/agents/clckernel-builder.md
+   • .claude/agents/clckernel-explorer.md
+   • .cursor/agents/clckernel-builder.md
+   • .cursor/agents/clckernel-explorer.md
+
+# Optional, in .clckernel.yaml (the next update writes it into that tool's files):
+agents:
+  models:
+    cursor: { builder: <model id>, explorer: <model id> }
+
+# In the SDD (sdds/<name>/01-spec.md), read by every agent and by check_scope:
+## Allowed files
+- src/feature.js
+- test/feature.test.js
+
+## Do not load
+- vendor/`,
       }
     ]
   },
@@ -127,7 +155,7 @@ $ npx clckernel update
 2. check_architecture   -> Enforces Clean Arch layer isolation (Domain -> Use Case -> Infra)
 3. check_db_efficiency  -> N+1 heuristic: flags ORM-like calls inside loops (Python AST)
 4. check_responsive     -> Audits mobile-first CSS & 44x44px touch targets
-5. check_seo            -> Validates Core Web Vitals & OpenGraph tags
+5. check_seo            -> Several <h1> in a page (warning), GEO meta formats, hero image priority, _blank rel
 6. check_migrations     -> Migration reversibility: upgrade/downgrade & destructive ops (Alembic)
 7. docker_guard         -> Enforces rootless containers & blocks ENV secrets
 8. Scope protocol       -> Agent-enforced; not checked by a guard (check_scope is not installed)
@@ -136,7 +164,12 @@ $ npx clckernel update
 11. check_skills        -> SKILL.md frontmatter: name + description, unique names
 12. check_links         -> Relative Markdown links resolve to files in the commit
 13. check_placeholders  -> Forgotten draft placeholders outside templates/
-14. check_data_files    -> Every changed .json file parses (any folder)`,
+14. check_data_files    -> Every changed .json file parses (any folder)
+15. check_journal       -> Optional (--add-guards check_journal): an SDD change audited on HEAD needs its
+                           docs/Journal/<YYYY>/ entry in the commit; skipped without sdds/ (CI)
+16. check_risk_spec     -> Optional (--add-guards check_risk_spec): a staged high-risk file (CI, migrations,
+                           auth/payment paths, .env, the harness) must be named by a local spec in sdds/;
+                           path-based, commit time only; checks the spec names the file, not its quality`,
       },
       {
         id: "ast-examples",
@@ -160,7 +193,7 @@ $ npx clckernel update
       {
         id: "config-yaml",
         title: "Configuration (.clckernel.yaml)",
-        desc: "Optional. Keys: rules, exclude_paths, mirrors, hitl, update, tdd, severities (see the README Configuration table). Guards are chosen by the stack, not by this file; add more with clckernel update --add-guards.",
+        desc: "Optional. Keys: rules, exclude_paths, mirrors, hitl, update, tdd, severities, guard_exclude, journal, risk (see the README Configuration table). To keep paths out of one guard only, prefer guard_exclude over exclude_paths, which hides them from every guard. Guards are chosen by the stack, not by this file; add more with clckernel update --add-guards.",
         code: `# .clckernel.yaml (optional; every key below is optional)
 rules:
   - name: no-console-log
@@ -174,7 +207,9 @@ update:
 tdd:
   ignore: ["scripts/**"]
 severities:
-  check_seo: warning`,
+  check_seo: warning
+guard_exclude:
+  scan_secrets: ["tests/**", "**/*.md"]`,
       },
       {
         id: "authoring-guards",
@@ -262,7 +297,7 @@ $ claude
       {
         id: "dual-layer-governance",
         title: "Dual-Layer Governance Architecture",
-        desc: "For repositories driving autonomous agents (such as marketing OS, sales agents, or business bots), CLC Kernel decouples developer engineering harnesses from domain runtime operating laws.",
+        desc: "For repositories driving autonomous agents and agent runtimes, CLC Kernel decouples developer engineering harnesses from domain runtime operating laws.",
         code: `# AGENTS.md (Dual-Layer Structure)
 
 # LAYER 1: REPOSITORY DEVELOPMENT HARNESS (Meta-Rules)
@@ -324,7 +359,7 @@ const fullMarkdown = generateMarkdown(sections);
 const fullLlmContext = generateLlmContext(sections);
 ---
 
-<Layout lang="en" title="Documentation — CLC Kernel Deterministic AI Governance">
+<Layout lang="en" route="/docs" title="CLC Kernel documentation: install, guards, hook and configuration" description="Reference documentation for CLC Kernel: installation, the pre-commit hook, every guard, .clckernel.yaml configuration, IDE mirrors and updates.">
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
     
     <!-- Docs Page Header -->

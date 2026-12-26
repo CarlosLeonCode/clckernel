@@ -78,7 +78,8 @@ describe('install — Next.js at the root + backend/ FastAPI', () => {
       for (const guard of ['scan_secrets.js', 'scan_secrets.py', 'verify_tdd.js', 'verify_tdd.py']) {
         assert.strictEqual(planned.filter((g) => g === guard).length, 1, planned.join(', '));
       }
-      assert.ok(lines.some((l) => l.startsWith('if [ -x node_modules/.bin/tsc ]') && l.includes('tsc (.) not available')), hook);
+      assert.ok(lines.some((l) => l.startsWith("if { [ -f 'tsconfig.json' ] && [ -x node_modules/.bin/tsc ]; }") &&
+        l.includes('tsc (.) not available')), hook);
       assert.ok(lines.some((l) => l.startsWith("( cd 'backend' && if python3 -m pytest --version") &&
         l.includes('clckernel: pytest (backend) not available, skipped')), hook);
       assert.ok(lines.some((l) => l.startsWith("( cd 'backend' && if python3 -m ruff --version")), hook);

@@ -2,13 +2,18 @@
 /**
  * Builds src/known-hashes.json (sdds/safe-update, decision 3): the sha256 of
  * every version the kernel ever shipped of each file it installs into a
- * project (tools/* and the clckernel_cli skill), read from the git history,
+ * project (tools/*, the clckernel_cli skill and the role agents of
+ * templates/role-agents/<tool>/, installed in each tool's agents folder), read from the git history,
  * deleted files included, plus the current working-tree bytes.
  *
  * `clckernel update` overwrites a file without a registry hash only when its
  * bytes match one of these: an old intact install updates silently, a locally
  * edited one is protected. Run it after changing anything under tools/ or the
  * skill: `node scripts/build-known-hashes.js` (a test fails until you do).
+ *
+ * Each version is recorded raw and, for JS/Python files, with the kernel-owned
+ * lint pragmas install writes into them (src/managed-header.js): releases up to
+ * 2.0.3 installed the raw bytes, later ones the bytes with the header.
  *
  * Keys are the paths the file has in a consumer project. Files of the skill's
  * old name (clc_forge_cli) are also recorded under clckernel_cli, since older
@@ -18,12 +23,20 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { withManagedHeader } = require('../src/managed-header');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'src', 'known-hashes.json');
 const SKILL = '.agents/skills/clckernel_cli/';
 const LEGACY_SKILL = '.agents/skills/clc_forge_cli/';
-const SOURCES = ['tools/', SKILL, LEGACY_SKILL];
+// Role agents (sdds/role-agents-multi): templates/role-agents/<tool>/<file> is
+// installed as <the tool's agents folder>/<file>; the bodies at the top of
+// templates/role-agents/ are not installed. The Claude Code templates first
+// shipped from templates/claude-agents/, installed under .claude/agents/.
+const { TOOLS: ROLE_AGENT_TOOLS } = require('../src/role-agents');
+const AGENT_TEMPLATES = 'templates/role-agents/';
+const LEGACY_AGENT_TEMPLATES = 'templates/claude-agents/';
+const SOURCES = ['tools/', SKILL, LEGACY_SKILL, AGENT_TEMPLATES, LEGACY_AGENT_TEMPLATES];
 
 function git(args, encoding = 'utf-8') {
   const res = spawnSync('git', args, { cwd: ROOT, encoding, maxBuffer: 256 * 1024 * 1024 });
@@ -36,7 +49,13 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 /** Path the file takes in a consumer project, or null when the kernel does not install it. */
 function consumerPath(repoPath) {
   if (repoPath.startsWith('tools/guards/')) return null;
+  if (repoPath.split('/').includes('__pycache__')) return null; // written by running the Python guards
   if (repoPath.startsWith(LEGACY_SKILL)) return SKILL + repoPath.slice(LEGACY_SKILL.length);
+  if (repoPath.startsWith(LEGACY_AGENT_TEMPLATES)) return `${ROLE_AGENT_TOOLS.claude.dir}/${repoPath.slice(LEGACY_AGENT_TEMPLATES.length)}`;
+  if (repoPath.startsWith(AGENT_TEMPLATES)) {
+    const [tool, file, ...rest] = repoPath.slice(AGENT_TEMPLATES.length).split('/');
+    return ROLE_AGENT_TOOLS[tool] && file && rest.length === 0 ? `${ROLE_AGENT_TOOLS[tool].dir}/${file}` : null;
+  }
   return SOURCES.some((s) => repoPath.startsWith(s)) ? repoPath : null;
 }
 
@@ -57,6 +76,7 @@ function build() {
     if (!key) return;
     if (!table.has(key)) table.set(key, new Set());
     table.get(key).add(sha256(bytes));
+    table.get(key).add(sha256(withManagedHeader(key, bytes)));
   };
 
   // Every path that ever existed under the sources, deleted ones included.

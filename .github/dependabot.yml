@@ -8,6 +8,10 @@ updates:
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # 1.x is ESM only and needs Node 20.12; the CLI is CommonJS and supports Node 18.
+      - dependency-name: "@clack/prompts"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     directory: "/website"

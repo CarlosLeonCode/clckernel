@@ -213,6 +213,8 @@ describe('honest claims — shipped docs', () => {
     path.join(ROOT, 'README.es.md'),
     path.join(ROOT, 'AGENTS.md'),
     ...listMarkdown(path.join(ROOT, '.agents', 'skills', 'clckernel_cli')),
+    // sdds/role-agents: the Claude Code role agents install as kernel text too.
+    ...listMarkdown(path.join(ROOT, 'templates')),
   ];
 
   for (const doc of docs) {
@@ -234,6 +236,15 @@ describe('honest claims — catalog and tool docstrings', () => {
     const offenders = CATALOG
       .filter((entry) => findForbidden(entry.checks).length > 0 || /idempoten|eager/i.test(entry.checks))
       .map((entry) => `${entry.name}: ${entry.checks}`);
+    assert.deepStrictEqual(offenders, []);
+  });
+
+  // sdds/update-whats-new: `adopt` is shown by update and read by agents.
+  it('catalog `adopt` texts contain no overstated phrases', () => {
+    const offenders = CATALOG
+      .filter((entry) => typeof entry.adopt === 'string')
+      .filter((entry) => findForbidden(entry.adopt).length > 0 || AST_RE.test(entry.adopt))
+      .map((entry) => `${entry.name}: ${entry.adopt}`);
     assert.deepStrictEqual(offenders, []);
   });
 
@@ -346,12 +357,14 @@ describe('honest claims — config file name', () => {
 });
 
 // sdds/domain-agnostic, decision 6: the kernel names no business domain. The
-// removed domain guards and their folder appear nowhere in what is shipped or
-// installed, nor in the website. Since sdds/unified-discovery src/updater.js
-// names them nowhere either: retired kernel guards are recognised by registry
-// or published hash, not by name. CHANGELOG.md is the historical record and
-// is exempt.
-const DOMAIN_FORBIDDEN = ['content-calendar', 'check_domain_data', 'check_test_calendar_sync'];
+// retired kernel guards (published versions the table keeps for files no
+// longer in tools/) appear nowhere in what is shipped or installed, nor in the
+// website. Since sdds/unified-discovery src/updater.js names them nowhere
+// either: retired kernel guards are recognised by registry or published hash,
+// not by name. CHANGELOG.md is the historical record and is exempt.
+const DOMAIN_FORBIDDEN = Object.keys(require('../src/known-hashes.json'))
+  .filter((rel) => /^tools\/[^/]+\.(js|py)$/.test(rel) && !fs.existsSync(path.join(ROOT, rel)))
+  .map((rel) => path.basename(rel, path.extname(rel)));
 
 function domainOffenders(file, text) {
   const rel = path.relative(ROOT, file);
@@ -362,6 +375,7 @@ function domainOffenders(file, text) {
 
 describe('honest claims — no business domain in the kernel', () => {
   it('src/, tools/, bin/, READMEs, AGENTS.md, the skill and website/src name no domain guard', () => {
+    assert.ok(DOMAIN_FORBIDDEN.length > 0, 'the shipped table keeps the retired guards');
     const files = [
       ...listTextFiles(path.join(ROOT, 'src')),
       ...listTextFiles(path.join(ROOT, 'tools')),
@@ -386,13 +400,14 @@ describe('honest claims — no business domain in the kernel', () => {
     }
   });
 
-  it('the Agent-OS AGENTS.md generated next to a content-calendar/ folder names no domain guard', () => {
-    const dir = createTmpProject({ 'skills/a/SKILL.md': '---\nname: a\ndescription: d\n---\n', 'content-calendar/x.json': '{}\n' });
+  it('the Agent-OS AGENTS.md generated next to a project data folder names no domain guard', () => {
+    const dir = createTmpProject({ 'skills/a/SKILL.md': '---\nname: a\ndescription: d\n---\n', 'deliverables/x.json': '{}\n' });
     try {
       const { autoDetectStack } = require('../src/detector');
       generateHarness(dir, autoDetectStack(dir));
       const text = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf-8');
-      assert.deepStrictEqual(['check_domain_data', 'check_test_calendar_sync'].filter((word) => text.includes(word)), []);
+      assert.deepStrictEqual(DOMAIN_FORBIDDEN.filter((word) => text.includes(word)), []);
+      assert.ok(!text.includes('deliverables/'), 'the project folder is not echoed');
     } finally {
       teardown(dir);
     }
@@ -521,9 +536,10 @@ describe('honest claims — playbooks and AGENTS.md vs the CLI (sdds/final-sweep
     assert.doesNotMatch(skill('SKILL.md'), START_MATERIALIZES);
   });
 
-  it('playbooks list every config key, severities included', () => {
+  it('playbooks list every config key, severities and guard_exclude included', () => {
     for (const rel of ['reference/start.md', 'reference/doctor.md']) {
       assert.match(skill(rel), /`severities`/, rel);
+      assert.match(skill(rel), /`guard_exclude`/, rel);
     }
   });
 
@@ -534,6 +550,10 @@ describe('honest claims — playbooks and AGENTS.md vs the CLI (sdds/final-sweep
     assert.match(text, /--add-guards/);
     assert.doesNotMatch(text, /moved into `tools\/guards\/`/);
     assert.match(text, /--hook/);
+    // sdds/update-whats-new: Phase 1 reads the JSON plan and reviews each whatsNew entry before the STOP.
+    assert.match(text, /npx clckernel update \[dir\] --dry-run --json/);
+    assert.match(text, /whatsNew/);
+    assert.match(text, /adopt/);
   });
 
   it('audit.md and doctor.md name the CLI entry points', () => {

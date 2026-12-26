@@ -26,6 +26,36 @@
  * Regenerated for sdds/onboarding: only AGENTS.md changed — every template
  * ends with the "First session after install" section (src/onboarding.js);
  * hooks, config and tools/ are byte-identical.
+ * Regenerated for sdds/kernel-bug-protocol: only AGENTS.md changed — every
+ * template gains the "If the bug is in CLC Kernel" section (src/onboarding.js,
+ * before the first-session section) and the command tables of agent-os and
+ * generic gain the `clckernel report-bug <summary>` row; hooks, config and
+ * tools/ are byte-identical.
+ * Regenerated for sdds/esm-tools-commonjs: only tools/ changed — every stack
+ * that installs a JS file into tools/ gains tools/package.json (the CommonJS
+ * module-type marker); Python-only stacks, hooks, config and AGENTS.md are
+ * byte-identical.
+ * Regenerated for the technology guards change: only AGENTS.md changed, in
+ * the stacks named here. "FastAPI + Docker" lists the technology guards it
+ * installs (Redis, Docker). Lines no installed tool keeps were rewritten:
+ * Next.js (Zod contracts and Storybook agent-enforced, addable with
+ * --add-guards; check_seo described as it is), Astro (UI reuse and design
+ * tokens agent-enforced, content collections via astro check, check_seo), Go
+ * (Clean Architecture agent-enforced) and Agent-OS (Dual-Layer and sdds/
+ * marked agent-enforced). Hooks, config and tools/ are byte-identical for
+ * every stack.
+ * Regenerated for sdds/tsc-requires-tsconfig: only the Next.js hooks changed,
+ * in their tsc line, which now also needs tsconfig.json (tsc without a
+ * project prints its help and exits 1). Config, AGENTS.md and tools/ are
+ * byte-identical, and so is every other stack's hook.
+ * Regenerated when Tailwind became detected instead of assumed: the Astro and
+ * Next.js fixtures declare no Tailwind, so their `styling` is "CSS (no
+ * Tailwind detected)" and the Tailwind line of AGENTS.md section 2 is the
+ * design token protocol line. Nothing else changed.
+ * Regenerated when check_a11y, check_performance and check_seo started to read
+ * tags through the scanner in _jscode.js: that file joins the tools/ of the
+ * three frontend fixtures (Astro, Next.js, Next.js with plain packages).
+ * Config, AGENTS.md, hooks and every other stack are byte-identical.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert');

@@ -9,6 +9,7 @@ const { spawnSync } = require('child_process');
 const { autoDetectStack } = require('./detector');
 const { printBanner, printBox, promptOptions, printSuccess, partLines, colors } = require('./ui');
 const { generateHarness } = require('./generator');
+const { technologyNames } = require('./technologies/detector');
 const { runDoctor } = require('./doctor');
 
 /** Commands that only read state. Safe to run against any project. */
@@ -20,49 +21,65 @@ const READ_ONLY_COMMANDS = new Set(['help', '--help', '-h', 'version', '--versio
  */
 const INSTALL_FLAGS = new Set(['--yes', '-y']);
 
-/** Prints the plan instead of writing (sdds/safe-update, decision 5). Not an opt-in by itself. */
+/** Prints the plan instead of writing. Not an opt-in by itself. */
 const DRY_RUN_FLAG = '--dry-run';
 
-/** Opts guards the project does not have into an update (sdds/update-no-additions). */
+/** Opts guards the project does not have into an update. */
 const ADD_GUARDS_FLAG = '--add-guards';
+
+/** update only: print one JSON object (the plan and what is new) instead of text. */
+const JSON_FLAG = '--json';
+
+/** update only: install the role agents of these tools (`<claude,cursor,...|all>`). */
+const ADD_AGENTS_FLAG = '--add-agents';
 
 /**
  * Parses the arguments after `update`: at most one target dir, --dry-run,
- * and `--add-guards <a,b|all>` (or `--add-guards=<...>`). The names are
- * checked against the stack's manifest by the updater, before any write.
+ * --json (once), and the list flags `--add-guards <a,b|all>` and
+ * `--add-agents <tools|all>` (or `--flag=<...>`), each once and with a value.
+ * Guard names are checked against the stack's manifest and tool names against
+ * src/role-agents.js by the updater, before any write.
  * @param {string[]} rest - Arguments without the `update` word
- * @returns {{ positionals: string[], dryRun: boolean, addGuards?: string[]|'all' }|null}
+ * @returns {{ positionals: string[], dryRun: boolean, json: boolean, addGuards?: string[]|'all', addAgents?: string[]|'all' }|null}
  *   null when the input is not understood
  */
 function parseUpdateArgs(rest) {
   const positionals = [];
   let dryRun = false;
-  let addGuards;
+  let json = false;
+  const lists = { [ADD_GUARDS_FLAG]: undefined, [ADD_AGENTS_FLAG]: undefined };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
+    let flag = null;
     let value = null;
     if (arg === DRY_RUN_FLAG) {
       dryRun = true;
       continue;
-    } else if (arg === ADD_GUARDS_FLAG) {
+    } else if (arg === JSON_FLAG) {
+      if (json) return null;
+      json = true;
+      continue;
+    } else if (arg in lists) {
+      flag = arg;
       value = rest[i + 1];
       if (value === undefined || value.startsWith('-')) return null;
       i++;
-    } else if (arg.startsWith(`${ADD_GUARDS_FLAG}=`)) {
-      value = arg.slice(ADD_GUARDS_FLAG.length + 1);
+    } else if (Object.keys(lists).some((name) => arg.startsWith(`${name}=`))) {
+      flag = arg.slice(0, arg.indexOf('='));
+      value = arg.slice(flag.length + 1);
     } else if (arg.startsWith('-')) {
       return null;
     } else {
       positionals.push(arg);
       continue;
     }
-    if (addGuards !== undefined) return null;
+    if (lists[flag] !== undefined) return null;
     const names = value.split(',').map((n) => n.trim()).filter(Boolean);
     if (names.length === 0) return null;
-    addGuards = names.includes('all') ? 'all' : names;
+    lists[flag] = names.includes('all') ? 'all' : names;
   }
   if (positionals.length > 1) return null;
-  return { positionals, dryRun, addGuards };
+  return { positionals, dryRun, json, addGuards: lists[ADD_GUARDS_FLAG], addAgents: lists[ADD_AGENTS_FLAG] };
 }
 
 /**
@@ -70,7 +87,7 @@ function parseUpdateArgs(rest) {
  * executed by the AI agent, not by this CLI; without this list they would be
  * taken as an install target directory.
  */
-const AGENT_COMMANDS = new Set(['test', 'start', 'feature', 'fix', 'commit', 'guard']);
+const AGENT_COMMANDS = new Set(['test', 'start', 'feature', 'fix', 'commit', 'guard', 'report-bug']);
 
 const HELP_TEXT = `
 ${'clckernel'} — CLC Kernel: The AI Agent Governance Engine
@@ -97,6 +114,24 @@ WRITES TO THE TARGET PROJECT
                                 guards and mirrors you have are refreshed;
                                 none are added
   --add-guards <a,b|all>        With update: also install these guards
+  --add-agents <tools|all>      With update: install the role agents
+                                (clckernel-builder implements an approved
+                                SDD, clckernel-explorer searches read-only)
+                                for these tools: claude, codex, copilot,
+                                cursor, gemini, opencode; later updates
+                                refresh them
+  --json                        With update: print one JSON object (the plan,
+                                the guards new since the installed version,
+                                warnings, next steps) instead of text, for
+                                agents; add --dry-run to write nothing
+  journal <change> [targetDir]  Create the journal entry of an SDD change,
+                                docs/Journal/<YYYY>/<timestamp>-<change>.md
+                                (UTC; journal.dir in .clckernel.yaml), with
+                                its frontmatter and the Context, Decision,
+                                Alternatives and Consequences sections to
+                                fill in from the SDD. <change> follows the
+                                audit --change rule. Refuses a change that
+                                already has an entry
   clckernel [targetDir] --yes   Provision the governance harness
   --dry-run                     With update or --yes: print the plan, write nothing
 
@@ -105,8 +140,10 @@ WRITES TO THE TARGET PROJECT
   refuses to install.
 
 AGENT COMMANDS
-  test, start, feature, fix, commit, guard are defined in AGENTS.md and are
-  run by your AI agent, not by this CLI.
+  test, start, feature, fix, commit, guard, report-bug are defined in
+  AGENTS.md and are run by your AI agent, not by this CLI. report-bug: when
+  the bug is in CLC Kernel itself, your agent prepares a report and the fork +
+  pull request steps (or an issue) instead of patching kernel files.
 
 EXAMPLES
   clckernel --help
@@ -115,7 +152,10 @@ EXAMPLES
   clckernel audit . --change my-feature
   clckernel update .
   clckernel update . --dry-run
+  clckernel update . --dry-run --json
   clckernel update . --add-guards check_skills
+  clckernel update . --add-agents cursor,codex
+  clckernel journal my-feature .
   clckernel . --yes
 `;
 
@@ -141,9 +181,12 @@ function rejectUnknownInput(args) {
  * @returns {number} Process exit code
  */
 function rejectAgentCommand(word) {
+  // report-bug also points to where kernel bugs go.
+  const issues = word === 'report-bug' ? `   Known kernel bugs and new reports: ${require('../package.json').bugs.url}\n` : '';
   process.stderr.write(
     `\n❌ \`${word}\` is an agent command defined in AGENTS.md, not a CLI command.\n` +
-      '   Ask your AI agent to run it, or run `clckernel --help` to see CLI commands.\n\n'
+      '   Ask your AI agent to run it, or run `clckernel --help` to see CLI commands.\n' +
+      `${issues}\n`
   );
   return 1;
 }
@@ -238,6 +281,29 @@ function parseAuditArgs(rest) {
   return out;
 }
 
+/**
+ * `clckernel journal <change> [targetDir]`: creates the change's journal entry
+ * (src/journal.js) and prints its path.
+ * @param {string[]} args - Raw argv, starting with `journal`
+ * @returns {number} Process exit code
+ */
+function runJournal(args) {
+  const { createEntry, parseJournalArgs } = require('./journal');
+  const parsed = parseJournalArgs(args.slice(1));
+  if (!parsed) return rejectUnknownInput(args);
+  const dir = resolveExistingDir(parsed.targetDir);
+  if (!dir) return 1;
+  try {
+    const { rel } = createEntry(dir, parsed.change);
+    process.stdout.write(`Created ${rel}\nFill in its sections from the SDD and stage it with the change.\n`);
+    return 0;
+  } catch (err) {
+    if (err.name !== 'JournalError' && err.name !== 'ConfigError') throw err;
+    process.stderr.write(`\n❌ ${err.message}\n   Nothing was written.\n\n`);
+    return 1;
+  }
+}
+
 async function runCli() {
   const args = process.argv.slice(2);
   const command = args[0];
@@ -272,6 +338,11 @@ async function runCli() {
     return;
   }
 
+  if (command === 'journal') {
+    process.exitCode = runJournal(args);
+    return;
+  }
+
   if (command === 'doctor' || args.includes('--doctor')) {
     const target = args[1] && args[1] !== '--doctor' ? args[1] : (args[0] === 'doctor' ? null : args[0]);
     const failures = runDoctor(target ? path.resolve(target) : process.cwd());
@@ -289,7 +360,7 @@ async function runCli() {
     }
     const { runUpdate } = require('./updater');
     const target = parsed.positionals[0];
-    await runUpdate(target ? path.resolve(target) : process.cwd(), { dryRun: parsed.dryRun, addGuards: parsed.addGuards });
+    await runUpdate(target ? path.resolve(target) : process.cwd(), { dryRun: parsed.dryRun, addGuards: parsed.addGuards, addAgents: parsed.addAgents, json: parsed.json });
     return;
   }
 
@@ -330,7 +401,7 @@ async function runCli() {
   }
 
   // The project config is read before the prompt and before any write: an
-  // invalid one stops the install here (sdds/config-foundation).
+  // invalid one stops the install here.
   const { readProjectConfig } = require('./config');
   let projectConfig;
   try {
@@ -357,8 +428,10 @@ async function runCli() {
     { label: '🎨 Estilos & UI', value: `${detected.styling} (${detected.uiLibrary})`, badgeColor: colors.violet },
     { label: '🧪 Test Runner', value: detected.testRunner, badgeColor: colors.cyan },
     { label: '🔒 Git Hooks', value: detected.gitHooks, badgeColor: colors.blue },
-    // Multi-part repos (sdds/fullstack-monorepo): one row per part.
-    ...partLines(detected).map((line) => ({ label: '🧩 Parte', value: line, badgeColor: colors.emerald }))
+    // Multi-part repos: one row per part.
+    ...partLines(detected).map((line) => ({ label: '🧩 Parte', value: line, badgeColor: colors.emerald })),
+    // Detected technologies and their guards.
+    ...technologyNames(detected.techTools).map((name) => ({ label: '🧰 Tecnología', value: name, badgeColor: colors.violet }))
   ]);
 
   // 4. Prompt User for Confirmation or Override
@@ -384,9 +457,9 @@ async function runCli() {
     if (plan) printPlan(plan, { dryRun: true });
     return;
   }
-  printSuccess(targetDir, hook, finalConfig, installedGuards);
+  printSuccess(targetDir, hook, finalConfig, installedGuards, plan);
   if (plan) printPlan(plan);
-  // sdds/onboarding: what to do next, true to this install.
+  // what to do next, true to this install.
   const { nextStepsLines } = require('./ui');
   console.log(`\n${nextStepsLines(hook, plan, finalConfig).join('\n')}\n`);
 }
