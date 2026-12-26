@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-25
+
 ### Fixed
 
 - The CLI starts again on Node 18, and on Node 20 before 20.19 and 22 before 22.12. `@clack/prompts` 1.x ships ES modules
@@ -593,7 +595,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Previous release.
 
-[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.4.1...HEAD
+[Unreleased]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.4.2...HEAD
+[2.4.2]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/CarlosLeonCode/clc_forge/compare/v2.2.1...v2.3.0
